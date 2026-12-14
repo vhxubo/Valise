@@ -1,0 +1,11 @@
+{
+  "name": "FolderQuickTool",
+  "id": "dev.folderquicktool.app",
+  "version": "1.0.0",
+  "build": 1,
+  "dependencies": {
+    "folderquicktool-native": {
+      "path": "ext/folderquicktool-native"
+    }
+  }
+}

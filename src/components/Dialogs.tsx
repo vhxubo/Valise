@@ -1,0 +1,298 @@
+/** 通用弹层：消息框、单行输入、选项列表、轻提示。 */
+
+import { Scroll, Text, View, signal } from "nsh";
+import { Button, Dialog, Input } from "nsh/base";
+
+import {
+  cancelRepoPick,
+  clearRepoSelection,
+  commitRepoPick,
+  dialog,
+  notice,
+  picker,
+  prompt,
+  repoChecked,
+  repoCheckedCount,
+  repoFlatNodes,
+  repoPick,
+  selectAllRepos,
+  toggleRepoExpand,
+  toggleRepoNode,
+} from "../store";
+import { CENTER_LAYER_STYLE, cls, shortPath } from "../ui";
+
+const CARD = "w-[560px] gap-3 rounded-xl border border-border bg-card p-4 shadow-2xl";
+
+const REPO_CARD = "w-[640px] gap-3 rounded-xl border border-border bg-card p-4 shadow-2xl";
+
+export function Dialogs() {
+  return (
+    <View>
+      {/* 消息框 */}
+      {dialog() ? (
+        <Dialog
+          open
+          backdropClass="bg-black/50"
+          style={CENTER_LAYER_STYLE}
+          onOpenChange={(e) => {
+            if (!e.open) dialog.set(null);
+          }}
+        >
+          <View class={CARD}>
+            <View class="flex-row items-center gap-2">
+              <Text
+                class={cls(
+                  "text-[13px] font-semibold",
+                  dialog()!.tone === "error" ? "text-destructive" : "text-foreground",
+                )}
+              >
+                {dialog()!.title}
+              </Text>
+            </View>
+            <Text class="text-[12px] leading-relaxed text-muted-foreground">{dialog()!.body}</Text>
+            <View class="flex-row justify-end gap-2">
+              <Button
+                class="items-center justify-center rounded-md bg-primary px-3 py-1.5"
+                onPress={() => dialog.set(null)}
+              >
+                <Text class="text-[12px] text-primary-foreground">知道了</Text>
+              </Button>
+            </View>
+          </View>
+        </Dialog>
+      ) : null}
+
+      {/* 单行输入 */}
+      {prompt() ? <PromptBox /> : null}
+
+      {/* 选项列表 */}
+      {picker() ? <PickerBox /> : null}
+
+      {/* 仓库层级选择 */}
+      {repoPick() ? <RepoPickBox /> : null}
+
+      {/* 轻提示 */}
+      {notice() ? (
+        <View class="absolute bottom-10 right-6 max-w-[420px]">
+          <View
+            class={cls(
+              "rounded-lg border px-3 py-2 shadow-xl",
+              notice()!.tone === "error"
+                ? "border-destructive/40 bg-destructive/15"
+                : "border-border bg-popover",
+            )}
+          >
+            <Text
+              class={cls(
+                "text-[12px]",
+                notice()!.tone === "error" ? "text-destructive" : "text-popover-foreground",
+              )}
+            >
+              {notice()!.text}
+            </Text>
+          </View>
+        </View>
+      ) : null}
+    </View>
+  );
+}
+
+function PromptBox() {
+  const state = prompt()!;
+  const draft = signal(state.value);
+  const submit = () => {
+    const v = draft().trim();
+    if (!v) return;
+    prompt.set(null);
+    state.onSubmit(v);
+  };
+  return (
+    <Dialog
+      open
+      backdropClass="bg-black/50"
+      style={CENTER_LAYER_STYLE}
+      onOpenChange={(e) => {
+        if (!e.open) prompt.set(null);
+      }}
+    >
+      <View class={CARD}>
+        <Text class="text-[13px] font-semibold text-foreground">{state.title}</Text>
+        <Text class="text-[11px] text-muted-foreground">{state.label}</Text>
+        <Input
+          testID="prompt-input"
+          class="h-8 rounded-md border border-input bg-background px-2 text-[12px] text-foreground"
+          value={draft()}
+          placeholder={state.placeholder}
+          autoFocus
+          onChange={(e) => draft.set(e.value)}
+          onSubmit={submit}
+        />
+        <View class="flex-row justify-end gap-2">
+          <Button
+            class="items-center justify-center rounded-md border border-border px-3 py-1.5"
+            onPress={() => prompt.set(null)}
+          >
+            <Text class="text-[12px] text-foreground">取消</Text>
+          </Button>
+          <Button
+            testID="prompt-confirm"
+            class="items-center justify-center rounded-md bg-primary px-3 py-1.5"
+            onPress={submit}
+          >
+            <Text class="text-[12px] text-primary-foreground">{state.confirm}</Text>
+          </Button>
+        </View>
+      </View>
+    </Dialog>
+  );
+}
+
+function PickerBox() {
+  const state = picker()!;
+  return (
+    <Dialog
+      open
+      backdropClass="bg-black/50"
+      style={CENTER_LAYER_STYLE}
+      onOpenChange={(e) => {
+        if (!e.open) picker.set(null);
+      }}
+    >
+      <View class={CARD}>
+        <Text class="text-[13px] font-semibold text-foreground">{state.title}</Text>
+        <Text class="text-[11px] text-muted-foreground">{state.body}</Text>
+        <View class="max-h-[320px] gap-1">
+          <Each of={state.options}>
+            {(o) => (
+              <View
+                class="flex-row items-center gap-2 rounded-md border border-border px-3 py-2 hover:bg-accent"
+                onPress={() => {
+                  picker.set(null);
+                  state.onPick(o().id);
+                }}
+              >
+                <Text class="text-[12px] text-foreground">{o().label}</Text>
+                <View class="flex-1" />
+                <Text class="text-[10px] text-muted-foreground">{o().hint}</Text>
+              </View>
+            )}
+          </Each>
+        </View>
+        <View class="flex-row justify-end">
+          <Button
+            class="items-center justify-center rounded-md border border-border px-3 py-1.5"
+            onPress={() => picker.set(null)}
+          >
+            <Text class="text-[12px] text-foreground">取消</Text>
+          </Button>
+        </View>
+      </View>
+    </Dialog>
+  );
+}
+
+/** 层级选择：按发现树展示，勾选父级即覆盖其下所有嵌套项目。 */
+function RepoPickBox() {
+  const state = repoPick()!;
+  // 勾选态单独一个信号：改它不会让 repoPick 换引用，弹窗也就不会重建（动画不会重播）。
+  const isChecked = (id: string) => repoChecked().includes(id);
+  return (
+    <Dialog
+      open
+      backdropClass="bg-black/50"
+      style={CENTER_LAYER_STYLE}
+      onOpenChange={(e) => {
+        if (!e.open) cancelRepoPick();
+      }}
+    >
+      <View class={REPO_CARD}>
+        <Text class="text-[13px] font-semibold text-foreground">
+          {state.truncated ? "发现项目 / 仓库（部分）" : "发现项目 / 仓库"}
+        </Text>
+        <Text class="text-[11px] leading-relaxed text-muted-foreground">
+          {`从「${state.groupName}」中自动识别出 ${repoFlatNodes().length} 项：版本库、monorepo 工作区和有项目清单的目录会各自成节点，中间的空目录直接省略（层级自动收敛，无需设置）。勾选父级即搜索其下所有子级。已选 ${repoCheckedCount()} / ${repoFlatNodes().length} 个。`}
+        </Text>
+        {state.invalid.length > 0 ? (
+          <Text class="text-[10px] text-destructive">
+            {`已忽略 ${state.invalid.length} 个非文件夹项。`}
+          </Text>
+        ) : null}
+        <Scroll class="max-h-[360px] gap-0.5 rounded-md border border-border bg-background/50 p-1.5">
+          <Each of={repoFlatNodes()}>
+            {(entry) => {
+              const node = entry().node;
+              // 勾选态必须在 JSX 表达式里读：提前取成 `const checked = ...` 只会定格在
+              // 行创建的那一刻，之后改 repoChecked 不会重绘（而重绘整行又会让弹窗动画重播）。
+              return (
+                <View
+                  testID={`repo-node-${node.name}`}
+                  role="checkbox"
+                  accessibilityState={{ checked: isChecked(node.id) }}
+                  class={cls(
+                    "flex-row items-center gap-2 rounded-md border px-2 py-1.5",
+                    isChecked(node.id)
+                      ? "border-primary bg-primary/10"
+                      : "border-transparent hover:bg-accent/60",
+                  )}
+                  onPress={() => toggleRepoNode(node.id)}
+                >
+                  <Text
+                    class={cls(
+                      "text-[13px]",
+                      isChecked(node.id) ? "text-primary" : "text-muted-foreground",
+                    )}
+                  >
+                    {isChecked(node.id) ? "☑" : "☐"}
+                  </Text>
+                  <Text class="font-mono text-[11px] text-muted-foreground">{entry().prefix}</Text>
+                  {entry().hasChildren ? (
+                    <View
+                      class="rounded px-1 hover:bg-accent"
+                      onPress={() => toggleRepoExpand(node.id)}
+                    >
+                      <Text class="text-[11px] text-foreground">{entry().expanded ? "▾" : "▸"}</Text>
+                    </View>
+                  ) : null}
+                  <View class="rounded bg-muted px-1.5 py-0.5">
+                    <Text class="text-[9px] font-semibold uppercase text-foreground">
+                      {node.kind}
+                    </Text>
+                  </View>
+                  <View class="flex-1" style={{ minWidth: 0 }}>
+                    <Text class="text-[12px] text-foreground truncate">{node.name}</Text>
+                    <Text class="text-[10px] text-muted-foreground truncate">
+                      {node.reason ? `${node.reason} · ` : ""}
+                      {node.rel === "." ? shortPath(node.path, 46) : node.rel}
+                    </Text>
+                  </View>
+                </View>
+              );
+            }}
+          </Each>
+        </Scroll>
+        <View class="flex-row items-center gap-2">
+          <View class="rounded px-1.5 py-1 hover:bg-accent" onPress={() => selectAllRepos()}>
+            <Text class="text-[11px] text-primary">全选</Text>
+          </View>
+          <View class="rounded px-1.5 py-1 hover:bg-accent" onPress={() => clearRepoSelection()}>
+            <Text class="text-[11px] text-muted-foreground">清空</Text>
+          </View>
+          <View class="flex-1" />
+          <Button
+            class="items-center justify-center rounded-md border border-border px-3 py-1.5"
+            onPress={() => cancelRepoPick()}
+          >
+            <Text class="text-[12px] text-foreground">取消</Text>
+          </Button>
+          <Button
+            testID="repo-pick-confirm"
+            class="items-center justify-center rounded-md bg-primary px-3 py-1.5"
+            onPress={() => commitRepoPick()}
+          >
+            <Text class="text-[12px] text-primary-foreground">绑定选中项</Text>
+          </Button>
+        </View>
+      </View>
+    </Dialog>
+  );
+}

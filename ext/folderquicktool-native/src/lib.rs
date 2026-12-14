@@ -1,0 +1,246 @@
+//! FolderQuickTool 的 Rust 侧：Bridge 层 + 本地系统 / 搜索实现。
+//!
+//! 分层：
+//! * `model`   —— 跨 Bridge 的数据模型（serde + JsObject）；
+//! * `config`  —— `%LOCALAPPDATA%\FolderQuickTool\config.json` 的读写与分组维护；
+//! * `paths`   —— 拖入路径的规范化、去重、后缀处理；
+//! * `search`  —— `fd`（文件名）与 `rg`（文本）的调用与结果解析；
+//! * `repos`   —— 加入文件夹时递归发现 git / svn 仓库（含嵌套）并按层级组织；
+//! * `shell`   —— PowerShell 打开 / 管理员提权 / 打开所在目录 / 复制路径；
+//! * `menu`    —— 自定义右键菜单的占位符替换与执行；
+//! * `sysproc` —— 子进程封装（隐藏控制台窗口、捕获输出）；
+//! * `tools`   —— `fd.exe` / `rg.exe` 的定位与版本探测；
+//! * `winc`    —— 让 winc 每次打开都是全新窗口（新进程 + 关掉标签恢复）。
+//!
+//! 对外只有 `Fqt` 一个模块，TSX 通过 `Fqt.*` 调用；所有耗时操作都跑在
+//! `blocking` 的后台线程上，不阻塞 UI 线程。
+
+use nsh_core::prelude::*;
+
+mod config;
+mod menu;
+mod model;
+mod paths;
+mod repos;
+mod search;
+mod shell;
+mod sysproc;
+mod tools;
+mod winc;
+
+pub use model::*;
+
+/// 把本 crate 的导出注册进 TSX（`import { Fqt } from "folderquicktool-native"`）。
+#[native_module("folderquicktool-native")]
+fn native(registry: &mut Registry) {
+    registry.module::<Fqt>();
+}
+
+/// FolderQuickTool 的 Bridge 层。
+#[module]
+pub struct Fqt;
+
+/// 把同步的阻塞逻辑放到后台线程跑，再把 `JoinError` 折成给用户看的消息。
+async fn off<T, F>(f: F) -> Result<T, String>
+where
+    T: Send + 'static,
+    F: FnOnce() -> Result<T, String> + Send + 'static,
+{
+    match blocking(f).await {
+        Ok(result) => result,
+        Err(err) => Err(format!("后台任务失败：{err}")),
+    }
+}
+
+#[module]
+impl Fqt {
+    /// 读取配置（不存在时创建默认配置并落盘）。
+    pub async fn load_config() -> Result<Config, String> {
+        off(config::load).await
+    }
+
+    /// 绑定一批路径到指定分组：规范化、校验目录、全局去重，成功后立即落盘。
+    pub async fn add_folders(
+        raw_paths: Vec<String>,
+        group_id: String,
+    ) -> Result<AddOutcome, String> {
+        off(move || config::add_folders(raw_paths, &group_id)).await
+    }
+
+    /// 扫描一批路径，递归发现其中的 git / svn 仓库（含最底层嵌套仓库）。
+    /// 不写配置，只返回层级树供 UI 展示并让用户选择要绑定哪几级。
+    pub async fn discover_repos(raw_paths: Vec<String>) -> Result<RepoDiscovery, String> {
+        off(move || {
+            let cfg = config::load()?;
+            Ok(repos::discover(raw_paths, &cfg.settings.exclude_dirs))
+        })
+        .await
+    }
+
+    /// 把选中的仓库节点绑定到指定分组（保留 git/svn 类型与层级元数据）。
+    pub async fn add_repos(
+        nodes: Vec<RepoNode>,
+        group_id: String,
+    ) -> Result<AddOutcome, String> {
+        off(move || config::add_repos(nodes, &group_id)).await
+    }
+
+    /// 删除一个固定文件夹。
+    pub async fn remove_folder(folder_id: String) -> Result<Config, String> {
+        off(move || config::remove_folder(&folder_id)).await
+    }
+
+    /// 重命名固定文件夹的展示名。
+    pub async fn rename_folder(folder_id: String, name: String) -> Result<Config, String> {
+        off(move || config::rename_folder(&folder_id, &name)).await
+    }
+
+    /// 把固定文件夹移动到另一个分组。
+    pub async fn move_folder(folder_id: String, group_id: String) -> Result<Config, String> {
+        off(move || config::move_folder(&folder_id, &group_id)).await
+    }
+
+    /// 新建分组。
+    pub async fn create_group(name: String) -> Result<Config, String> {
+        off(move || config::create_group(&name)).await
+    }
+
+    /// 重命名分组。
+    pub async fn rename_group(group_id: String, name: String) -> Result<Config, String> {
+        off(move || config::rename_group(&group_id, &name)).await
+    }
+
+    /// 删除分组（组内固定文件夹一并移除）。
+    pub async fn delete_group(group_id: String) -> Result<Config, String> {
+        off(move || config::delete_group(&group_id)).await
+    }
+
+    /// 设置生效分组（传空数组表示全部组）。
+    pub async fn set_active_groups(group_ids: Vec<String>) -> Result<Config, String> {
+        off(move || config::set_active_groups(group_ids)).await
+    }
+
+    /// 覆盖写入搜索 / 打开设置。
+    pub async fn update_settings(settings: Settings) -> Result<Config, String> {
+        off(move || config::update_settings(settings)).await
+    }
+
+    /// 覆盖写入自定义右键菜单。
+    pub async fn save_menus(menus: Vec<CustomMenu>) -> Result<Config, String> {
+        off(move || config::save_menus(menus)).await
+    }
+
+    /// 检测 `fd` / `rg` 是否可用，以及配置文件的真实位置。
+    pub async fn detect_tools() -> Result<ToolStatus, String> {
+        off(|| {
+            let cfg = config::load()?;
+            Ok(tools::detect(&cfg.settings))
+        })
+        .await
+    }
+
+    /// 文件名搜索（`fd`）。`folder_ids` 非空时只搜这些选中的固定文件夹，
+    /// 否则按 `group_ids`（生效分组）搜。
+    pub async fn search_files(
+        query: String,
+        group_ids: Vec<String>,
+        folder_ids: Vec<String>,
+    ) -> Result<FileSearchResult, String> {
+        off(move || {
+            let cfg = config::load()?;
+            let roots = if folder_ids.is_empty() {
+                config::collect_roots(&cfg, &group_ids)
+            } else {
+                config::collect_selected_roots(&cfg, &folder_ids)
+            };
+            if roots.is_empty() {
+                return Err("当前搜索范围内还没有固定文件夹，先拖入一个文件夹试试。".into());
+            }
+            search::search_files(&cfg.settings, &roots, &query)
+        })
+        .await
+    }
+
+    /// 文本内容搜索（`rg`），返回文件路径、分组、行号与匹配行。
+    /// `folder_ids` 非空时只搜这些选中的固定文件夹。
+    pub async fn search_text(
+        query: String,
+        group_ids: Vec<String>,
+        folder_ids: Vec<String>,
+    ) -> Result<TextSearchResult, String> {
+        off(move || {
+            let cfg = config::load()?;
+            let roots = if folder_ids.is_empty() {
+                config::collect_roots(&cfg, &group_ids)
+            } else {
+                config::collect_selected_roots(&cfg, &folder_ids)
+            };
+            if roots.is_empty() {
+                return Err("当前搜索范围内还没有固定文件夹，先拖入一个文件夹试试。".into());
+            }
+            search::search_text(&cfg.settings, &roots, &query)
+        })
+        .await
+    }
+
+    /// 按配置打开文件（winc / 系统默认程序），文件夹交给资源管理器。
+    pub async fn open_path(path: String) -> Result<ActionOutcome, String> {
+        off(move || {
+            let cfg = config::load()?;
+            shell::open_path(&cfg.settings, &path)
+        })
+        .await
+    }
+
+    /// 在 PowerShell 中打开（工作目录设为文件所在目录）。
+    pub async fn open_in_powershell(path: String) -> Result<ActionOutcome, String> {
+        off(move || shell::open_in_powershell(&path)).await
+    }
+
+    /// 以管理员身份打开（仅可执行 / 脚本后缀，白名单外直接拦截）。
+    pub async fn open_elevated(path: String) -> Result<ActionOutcome, String> {
+        off(move || {
+            let cfg = config::load()?;
+            shell::open_elevated(&cfg.settings, &path)
+        })
+        .await
+    }
+
+    /// 打开所在目录（文件则选中它）。
+    pub async fn reveal(path: String) -> Result<ActionOutcome, String> {
+        off(move || shell::reveal(&path)).await
+    }
+
+    /// 复制路径到剪贴板。
+    pub async fn copy_path(path: String) -> Result<ActionOutcome, String> {
+        off(move || shell::copy_path(&path)).await
+    }
+
+    /// 执行一条自定义右键菜单项。
+    pub async fn run_menu(
+        menu_id: String,
+        target_kind: String,
+        path: String,
+        group_name: String,
+        folder_name: String,
+        line: u32,
+    ) -> Result<ActionOutcome, String> {
+        off(move || {
+            let cfg = config::load()?;
+            let menu = cfg
+                .menus
+                .iter()
+                .find(|m| m.id == menu_id)
+                .ok_or_else(|| "找不到该自定义菜单".to_string())?;
+            let target = menu::Target {
+                kind: target_kind,
+                path,
+                group_name,
+                folder_name,
+                line,
+            };
+            menu::run(&cfg.settings, menu, &target)
+        })
+        .await
+    }
+}
