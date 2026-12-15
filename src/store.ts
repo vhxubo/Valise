@@ -99,7 +99,16 @@ export const dragGroup = signal<string | null>(null);
 export const dragBind = signal(false);
 export const showSettings = signal(false);
 export const showHelp = signal(false);
-export const selectedKey = signal<string | null>(null);
+/** 结果列表里被选中的行 key（多选：Ctrl 加选 / Shift 连选）。 */
+export const selectedKeys = signal<string[]>([]);
+// Shift 连选的锚点：记录上一次普通/Ctrl 点击的结果行。
+const resultSelectionAnchor = signal<string | null>(null);
+
+/**
+ * 多选状态下普通点击某一行会立刻收拢成单选；如果紧接着的第二下是双击，
+ * 仍要按「原来的多选」一起打开。这里记住收拢前的那组 key（只保留最近一次）。
+ */
+let collapseMemory: { keys: string[]; key: string; at: number } | null = null;
 
 // 被选中参与搜索的固定文件夹 id（跨分组）。空数组 = 未做选择，沿用「生效范围」按组搜索。
 export const selectedFolderIds = signal<string[]>([]);
@@ -188,6 +197,84 @@ export function clearFolderSelection() {
   selectedFolderIds.set([]);
   selectionAnchor.set(null);
 }
+
+// ---- 结果列表多选 ---------------------------------------------------------
+
+/** 当前界面展示顺序下的结果行 key（分组后的顺序），用于 Shift 连选。 */
+function visibleRowKeys(): string[] {
+  return sections().flatMap((s) => s.rows.map((r) => r.key));
+}
+
+/** 按路径去重（Windows 不区分大小写，保留首次出现的写法）。 */
+function dedupePaths(paths: string[]): string[] {
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const p of paths) {
+    const k = p.toLowerCase();
+    if (seen.has(k)) continue;
+    seen.add(k);
+    out.push(p);
+  }
+  return out;
+}
+
+/**
+ * 点击一条结果更新多选态。
+ * - 普通点击：只选它；若点在已多选的某一行上，先收拢为单选并记住原多选（供双击继续用）；
+ * - Ctrl：加入 / 移出，实现多选；
+ * - Shift：连选到锚点之间的一段（按当前分组展示顺序）。
+ */
+export function selectRow(key: string, control: boolean, shift: boolean) {
+  const current = selectedKeys();
+  if (shift && resultSelectionAnchor()) {
+    const keys = visibleRowKeys();
+    const a = keys.indexOf(resultSelectionAnchor()!);
+    const b = keys.indexOf(key);
+    if (a >= 0 && b >= 0) {
+      const lo = Math.min(a, b);
+      const hi = Math.max(a, b);
+      selectedKeys.set(keys.slice(lo, hi + 1));
+      return;
+    }
+  }
+  if (control) {
+    selectedKeys.set(
+      current.includes(key) ? current.filter((k) => k !== key) : [...current, key],
+    );
+    resultSelectionAnchor.set(key);
+    return;
+  }
+  if (current.length > 1 && current.includes(key)) {
+    collapseMemory = { keys: current, key, at: Date.now() };
+  }
+  selectedKeys.set([key]);
+  resultSelectionAnchor.set(key);
+}
+
+/** 右键某一行时：它不在当前多选里才改成单选，已在多选里则保留整组选择。 */
+export function ensureRowSelected(key: string) {
+  if (selectedKeys().includes(key)) return;
+  selectedKeys.set([key]);
+  resultSelectionAnchor.set(key);
+  collapseMemory = null;
+}
+
+export function clearRowSelection() {
+  selectedKeys.set([]);
+  resultSelectionAnchor.set(null);
+  collapseMemory = null;
+}
+
+/** 当前多选里涉及的唯一文件数（文本模式同一文件多行只算一个）。 */
+export const selectedFileCount = computed(() => {
+  const keys = new Set(selectedKeys());
+  if (keys.size === 0) return 0;
+  const paths = new Set<string>();
+  for (const r of rows()) {
+    if (keys.has(r.key)) paths.add(r.path.toLowerCase());
+  }
+  return paths.size;
+});
 
 export const folderTotal = computed(() => {
   const cfg = config();
@@ -315,7 +402,7 @@ export async function runSearch() {
       if (r.hits.length === 0) toast(`没有匹配「${q}」的文本`);
     }
     collapsed.set({});
-    selectedKey.set(null);
+    clearRowSelection();
   } catch (e) {
     const msg = errText(e);
     errorText.set(msg);
@@ -330,6 +417,7 @@ export function switchMode(next: SearchMode) {
   mode.set(next);
   fileResult.set(null);
   textResult.set(null);
+  clearRowSelection();
   const q = query().trim();
   if (q) runSearch();
 }
@@ -677,6 +765,64 @@ export async function openPath(path: string) {
   } catch (e) {
     alert("打开失败", errText(e));
   }
+}
+
+/**
+ * 一次打开多个文件：winc 模式下交给 Rust 用同一条 `winc` 命令打开
+ * （默认新窗口里多个标签；「沿用已有窗口」则交给现有窗口）；其它程序逐个打开。
+ */
+export async function openPaths(paths: string[]) {
+  const unique = dedupePaths(paths);
+  if (unique.length === 0) return;
+  if (unique.length === 1) {
+    await openPath(unique[0]);
+    return;
+  }
+  try {
+    const r = await Fqt.openPaths(unique);
+    toast(r.message);
+  } catch (e) {
+    alert("打开失败", errText(e));
+  }
+}
+
+/**
+ * 结果行双击 / 右键「打开」的入口。
+ * 该行在多选里且多选不止一个文件时，把选中的文件一起打开到 winc；否则只开这一行。
+ */
+export async function openRow(row: Row) {
+  const cur = selectedKeys();
+  let keys = cur;
+  // 双击第一下已把多选收拢成单选：若紧接着的第二下落在同一行，恢复原多选一起打开。
+  if (
+    collapseMemory &&
+    collapseMemory.key === row.key &&
+    Date.now() - collapseMemory.at < 800 &&
+    cur.length === 1 &&
+    cur[0] === row.key
+  ) {
+    keys = collapseMemory.keys;
+    selectedKeys.set(keys);
+    resultSelectionAnchor.set(row.key);
+  }
+  collapseMemory = null;
+  if (keys.length > 1 && keys.includes(row.key)) {
+    const set = new Set(keys);
+    const paths = dedupePaths(rows().filter((r) => set.has(r.key)).map((r) => r.path));
+    if (paths.length > 1) {
+      await openPaths(paths);
+      return;
+    }
+  }
+  await openPath(row.path);
+}
+
+/** 打开当前多选的全部结果文件（去重后一次交给 winc / 默认程序）。 */
+export async function openSelectedRows() {
+  const keys = new Set(selectedKeys());
+  if (keys.size === 0) return;
+  const paths = dedupePaths(rows().filter((r) => keys.has(r.key)).map((r) => r.path));
+  await openPaths(paths);
 }
 
 export async function openInPowerShell(path: string) {

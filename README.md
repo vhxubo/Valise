@@ -42,6 +42,7 @@ FolderQuickTool/
 │  ├─ search.test.tsx             fd / rg 结果渲染
 │  ├─ repos.test.tsx              仓库层级发现：层级展示、父级/任一级勾选、绑定
 │  ├─ interact.test.tsx           右键菜单、提权拦截、绑定校验
+│  └─ multiselect.test.tsx        结果多选（Ctrl / Shift）与「打开到 winc」入口
 │  └─ components/
 │     ├─ Sidebar.tsx              生效范围、分组卡片、拖入绑定、绑定区、仓库层级展示
 │     ├─ Results.tsx              搜索栏、元信息、分组折叠结果列表、右键菜单
@@ -79,7 +80,8 @@ FolderQuickTool/
 | 扩展名白名单 + 文件大小上限 | `rg -g '*.ext'` … 与 `rg --max-filesize NM` |
 | 结果按文件夹 / 后缀 / 文件分组折叠 | `results::buildSections` + `SectionView` |
 | 打开文件（双击结果 / 右键「打开」）：默认用 winc，可切回系统默认程序 | `shell::open_path` 按 `settings.open_with` 分流；winc 走 `winc.exe -n <文件>`（每次新窗口，详见下一节），默认程序走 `ShellExecuteW` 的 `open` 动词；winc 路径由 `tools::locate_winc` 探测（显式配置 → PATH → `%LOCALAPPDATA%\Programs\winc`） |
-| 用 winc 打开时每次都是全新窗口（不带上次的标签） | `shell::open_with_winc`：`-n` 另起进程（避免进程间转发成标签）+ `winc::disable_session_restore` 把 winc 配置里的 `editor.restoreFolder` 关掉（避免新进程恢复旧标签）；设置里可切回「沿用已有窗口」 |
+| 结果多选后一起打开到 winc（Ctrl 加选 / Shift 连选；双击选中项、右键「打开选中的 N 个文件」或工具条「打开到 winc（N）」） | UI `selectedKeys`（`selectRow` / `openRow` / `openSelectedRows`）→ `Fqt.openPaths` → `shell::open_paths`：所有文件放进同一条 `winc.exe -n "<p1>" "<p2>" …`（沿用已有窗口时 `--launcher`），由 winc 一次打开成多个标签；文本模式同一文件多行按路径去重 |
+| 用 winc 打开时每次都是全新窗口（不带上次的标签） | `shell::open_files_with_winc`：`-n` 另起进程（避免进程间转发成标签）+ `winc::disable_session_restore` 把 winc 配置里的 `editor.restoreFolder` 关掉（避免新进程恢复旧标签）；设置里可切回「沿用已有窗口」 |
 | 打开文件夹（双击左侧固定文件夹） | `shell::open_path` 中目录一律走 `ShellExecuteW`（资源管理器），不受打开程序设置影响 |
 | PowerShell 打开（工作目录 = 文件所在目录） | `shell::open_in_powershell`（`sysproc::spawn_window`） |
 | 管理员打开（后缀白名单拦截） | `shell::open_elevated` |
@@ -118,16 +120,22 @@ FolderQuickTool/
 
 `winc <文件>` 默认会把路径交给**已在运行**的 winc 窗口，作为新标签插进去；即便另起进程，
 winc 启动时还会按 `editor.restoreFolder` 恢复上次的标签。两层叠在一起，标签就越攒越多。
-所以「每次全新」= 两件事同时做（`shell::open_with_winc` + `winc` 模块）：
+所以「每次全新」= 两件事同时做（`shell::open_files_with_winc` + `winc` 模块）：
 
-1. `winc.exe -n "<文件>"` —— `-n`（`--new-instance`）另起进程，得到独立窗口；
+1. `winc.exe -n "<文件>" …` —— `-n`（`--new-instance`）另起进程，得到独立窗口；
    注意它必须**不带** `--launcher`：launcher 会直接转发给现有窗口，`-n` 会被忽略。
+   多选时所有路径跟在后面，同一条命令一次打开成多个标签（`winc [options] [files or folders ...]`）。
 2. 打开前把 `%APPDATA%\winc\config.json` 的 `editor.restoreFolder` 置为 `false`
    （`winc::ensure_fresh_config`，只改这一个键、原子写回、坏 JSON 时不动原文件），
    否则新进程会把上次的文件标签一起恢复出来。
 
 设置 → 搜索 → 打开程序 → 窗口：切到「沿用已有窗口」即退回旧行为
 （`--launcher` 转发、不改 winc 配置）。
+
+多选操作：Ctrl 点击加选 / 取消，Shift 点击按当前展示顺序连选；选中多个文件后
+结果元信息栏出现「已选 N 项」与「打开到 winc（N）」按钮（打开程序不是 winc 时
+文案为「打开选中项」）。此时双击任一选中项或右键「打开选中的 N 个文件」都会把
+整组文件一起打开；普通点击某一行会收拢成单选（紧接着双击仍按原多选打开）。
 
 ## 配置示例
 
@@ -209,11 +217,12 @@ nsh package --target windows -o dist   # 可分发程序：dist/FolderQuickTool.
 启动时落到 `%LOCALAPPDATA%\FolderQuickTool\single\nsh` 并 `set_var("NSH_APP_DIR", …)`，再调 `nsh_windows_app::main()`；
 然后 `CARGO_TARGET_DIR=<项目>/target cargo build --release`，产物拷成 `dist/FolderQuickTool-single.exe`，最后把 `main.rs` 还原。
 
-当前 `nsh test` 共 56 个用例：Rust 侧覆盖路径规范化 / glob 构造 / 配置去重 / 按文件夹 id 精确收集根目录 /
-父子根去重 / fd 与 rg 实跑 / PowerShell 转义 / explorer 的 `/select,` 参数格式 / 项目层级发现
+当前 `nsh test . -j 1` 共 65 个用例：Rust 侧覆盖路径规范化 / glob 构造 / 配置去重 / 按文件夹 id 精确收集根目录 /
+父子根去重 / fd 与 rg 实跑 / PowerShell 转义 / explorer 的 `/select,` 参数格式 / 多文件打开去重与 winc 多文件参数拼装 / 项目层级发现
 （嵌套、排除、git 文件标记、纯清单项目、monorepo 工作区、仓库内子目录不误判、普通目录链收敛），
 TSX 侧覆盖首屏渲染、模式与分组方式切换、结果分组段、右键菜单、提权白名单拦截、重复绑定与非文件夹拒绝、
-选中文件夹后只搜选中项、层级选择弹窗（树状展示、父级连带取消、绑定后层级徽标）。
+选中文件夹后只搜选中项、层级选择弹窗（树状展示、父级连带取消、绑定后层级徽标）、结果多选
+（Ctrl 加选 / Shift 连选 / 普通点击收拢 / 右键菜单首项与「打开到 winc（N）」入口）。
 
 仓库层级发现相关 UI 用例引用项目根的 `test-fixtures-repos/` 夹具（api + 嵌套 api/nested 两个 git 仓库、
 legacy 一个 svn 仓库、node_modules 下一个应被排除的假仓库）。该目录已在 `.gitignore` 中，

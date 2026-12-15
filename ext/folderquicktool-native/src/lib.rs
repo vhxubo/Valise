@@ -192,6 +192,16 @@ impl Fqt {
         .await
     }
 
+    /// 一次打开多个路径（结果列表多选）：winc 走同一条命令一次打开成多个标签
+    /// （新窗口 / 已有窗口由 `wincFresh` 决定），默认程序逐个打开；目录交给资源管理器。
+    pub async fn open_paths(paths: Vec<String>) -> Result<ActionOutcome, String> {
+        off(move || {
+            let cfg = config::load()?;
+            shell::open_paths(&cfg.settings, &paths)
+        })
+        .await
+    }
+
     /// 在 PowerShell 中打开（工作目录设为文件所在目录）。
     pub async fn open_in_powershell(path: String) -> Result<ActionOutcome, String> {
         off(move || shell::open_in_powershell(&path)).await

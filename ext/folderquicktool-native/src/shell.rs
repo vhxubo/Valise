@@ -33,62 +33,139 @@ fn is_script(ext: &str) -> bool {
     matches!(ext, "ps1" | "psm1")
 }
 
-/// 用配置指定的程序打开。
-/// * 文件夹：始终交给资源管理器（winc 是文件/代码查看器，不接目录）。
-/// * 文件：`open_with == "winc"` 时用 winc.exe 打开（默认每次新窗口）；
-///   其它值（如 `default`）走系统关联程序。
+/// 打开一个路径：等价于只传一个元素的 `open_paths`。
 pub fn open_path(settings: &Settings, path: &str) -> Result<ActionOutcome, String> {
-    if !Path::new(path).exists() {
-        return Err(format!("路径不存在：{path}"));
+    open_paths(settings, &[path.to_string()])
+}
+
+/// 一次打开多个路径（结果列表多选）。
+///
+/// * 目录始终交给资源管理器（不受「打开程序」设置影响）；
+/// * 文件：`open_with == "winc"` 时**所有文件放进同一条 winc 命令**，
+///   由 winc 一次打开成多个标签（`winc_fresh` 决定是新窗口还是交给已有窗口）；
+///   其它值（如 `default`）逐个交给系统关联程序。
+/// * 路径先去空、按 Windows 规则（大小写不敏感）去重，避免文本搜索同一文件多行时重复打开。
+pub fn open_paths(settings: &Settings, raw_paths: &[String]) -> Result<ActionOutcome, String> {
+    let paths = dedupe_open_paths(raw_paths);
+    if paths.is_empty() {
+        return Err("没有要打开的文件。".into());
     }
+    for p in &paths {
+        if !Path::new(p).exists() {
+            return Err(format!("路径不存在：{p}"));
+        }
+    }
+
+    let dirs: Vec<&String> = paths.iter().filter(|p| paths::is_dir(p)).collect();
+    let files: Vec<String> = paths
+        .iter()
+        .filter(|p| !paths::is_dir(p))
+        .cloned()
+        .collect();
+
     // 目录一律交给资源管理器，不受「打开程序」设置影响。
-    if paths::is_dir(path) {
-        shell_execute(path)?;
-        return Ok(ActionOutcome {
-            ok: true,
-            message: format!("已打开文件夹：{}", paths::name_of(path)),
-            command: format!("start \"\" \"{path}\""),
-        });
+    let mut commands: Vec<String> = Vec::new();
+    for d in &dirs {
+        shell_execute(d)?;
+        commands.push(format!("start \"\" \"{d}\""));
     }
 
-    if settings.open_with.trim().eq_ignore_ascii_case("winc") {
-        return open_with_winc(settings, path);
-    }
+    let file_message = if files.is_empty() {
+        None
+    } else if settings.open_with.trim().eq_ignore_ascii_case("winc") {
+        let outcome = open_files_with_winc(settings, &files)?;
+        commands.push(outcome.command);
+        Some(outcome.message)
+    } else {
+        for f in &files {
+            shell_execute(f)?;
+        }
+        let quoted = files
+            .iter()
+            .map(|f| format!("\"{f}\""))
+            .collect::<Vec<_>>()
+            .join(" ");
+        commands.push(format!("start \"\" {quoted}"));
+        Some(if files.len() == 1 {
+            format!("已用默认程序打开：{}", paths::name_of(&files[0]))
+        } else {
+            format!("已用默认程序打开 {} 个文件", files.len())
+        })
+    };
 
-    shell_execute(path)?;
+    let dir_message = if dirs.is_empty() {
+        None
+    } else if dirs.len() == 1 {
+        Some(format!("已打开文件夹：{}", paths::name_of(dirs[0])))
+    } else {
+        Some(format!("已打开 {} 个文件夹", dirs.len()))
+    };
+
+    let message = match (dir_message, file_message) {
+        (Some(a), Some(b)) => format!("{a}；{b}"),
+        (Some(a), None) => a,
+        (None, Some(b)) => b,
+        (None, None) => "没有要打开的文件。".to_string(),
+    };
     Ok(ActionOutcome {
         ok: true,
-        message: format!("已用默认程序打开：{}", paths::name_of(path)),
-        command: format!("start \"\" \"{path}\""),
+        message,
+        command: commands.join(" && "),
     })
 }
 
-/// 用 winc.exe 打开文件。
+/// 打开前整理路径：去空白、丢空串、按大小写不敏感去重（保留首次出现的写法）。
+fn dedupe_open_paths(raw: &[String]) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    for p in raw {
+        let p = p.trim();
+        if p.is_empty() {
+            continue;
+        }
+        if out.iter().any(|seen| seen.eq_ignore_ascii_case(p)) {
+            continue;
+        }
+        out.push(p.to_string());
+    }
+    out
+}
+
+/// winc 的启动参数：`fresh` 时 `-n`（另起进程 + 关掉标签恢复），否则 `--launcher`
+/// 把文件交给已在运行的窗口；所有文件跟在后面，由同一条命令一次打开成多个标签。
+fn winc_open_args(fresh: bool, files: &[String]) -> Vec<String> {
+    let mut args: Vec<String> = Vec::with_capacity(files.len() + 1);
+    args.push(if fresh { "-n" } else { "--launcher" }.to_string());
+    args.extend(files.iter().cloned());
+    args
+}
+
+/// 用 winc.exe 打开一个或多个文件（同一条命令、同一个窗口）。
 ///
-/// * `settings.winc_fresh`（默认开）：`winc.exe -n "<path>"`——`-n` 另起一个进程，
+/// * `settings.winc_fresh`（默认开）：`winc.exe -n "<p1>" "<p2>" …`——`-n` 另起一个进程，
 ///   得到的是新窗口而不是往已有窗口里插标签；再配合 `winc::disable_session_restore`
-///   把 winc 的「启动时恢复上次标签」关掉，窗口里就只有这一个文件。
-/// * 关掉时退回旧行为：`winc.exe --launcher "<path>"`，把文件交给已在运行的窗口。
+///   把 winc 的「启动时恢复上次标签」关掉，窗口里就只有这次选中的文件。
+/// * 关掉时退回旧行为：`winc.exe --launcher "<p1>" "<p2>" …`，交给已在运行的窗口。
 ///
 /// 两种方式都不等待子进程（`spawn_window` 只负责启动），UI 不会被 winc 卡住。
-fn open_with_winc(settings: &Settings, path: &str) -> Result<ActionOutcome, String> {
+fn open_files_with_winc(settings: &Settings, files: &[String]) -> Result<ActionOutcome, String> {
     let tool = crate::tools::locate_winc(&settings.winc_path).ok_or_else(|| {
         "找不到 winc.exe。请在「设置 → 打开程序」里指定 winc.exe 的完整路径。".to_string()
     })?;
-    let mut args: Vec<String> = Vec::new();
     if settings.winc_fresh {
         // 改不动 winc 配置（权限 / 配置损坏）也要照常打开，最多是窗口里带回旧标签。
         let _ = crate::winc::disable_session_restore();
-        args.push("-n".to_string());
-    } else {
-        args.push("--launcher".to_string());
     }
-    args.push(path.to_string());
+    let args = winc_open_args(settings.winc_fresh, files);
     sysproc::spawn_window(&tool.path, &args)
         .map_err(|e| format!("启动 winc 失败：{e}"))?;
+    let message = if files.len() == 1 {
+        format!("已用 winc 打开：{}", paths::name_of(&files[0]))
+    } else {
+        format!("已用 winc 打开 {} 个文件", files.len())
+    };
     Ok(ActionOutcome {
         ok: true,
-        message: format!("已用 winc 打开：{}", paths::name_of(path)),
+        message,
         command: sysproc::preview(&tool.path, &args),
     })
 }
@@ -365,6 +442,59 @@ mod tests {
     #[test]
     fn working_dir_of_file_is_parent() {
         assert_eq!(working_dir(r"C:/work/a.txt"), r"C:/work");
+    }
+
+    /// 多选打开：所有文件放在同一条 winc 命令里（新窗口 `-n` / 已有窗口 `--launcher`）。
+    #[test]
+    fn winc_args_put_all_files_in_one_command() {
+        let files = vec![
+            r"C:\work\a.txt".to_string(),
+            r"C:\work\b.txt".to_string(),
+        ];
+        assert_eq!(
+            winc_open_args(true, &files),
+            vec![
+                "-n".to_string(),
+                r"C:\work\a.txt".to_string(),
+                r"C:\work\b.txt".to_string(),
+            ]
+        );
+        assert_eq!(
+            winc_open_args(false, &files),
+            vec![
+                "--launcher".to_string(),
+                r"C:\work\a.txt".to_string(),
+                r"C:\work\b.txt".to_string(),
+            ]
+        );
+    }
+
+    #[test]
+    fn dedupes_open_paths_case_insensitively() {
+        let raw = vec![
+            r"C:\work\a.txt".to_string(),
+            r"  c:\WORK\A.TXT  ".to_string(),
+            String::new(),
+            r"C:\work\b.txt".to_string(),
+        ];
+        assert_eq!(
+            dedupe_open_paths(&raw),
+            vec![r"C:\work\a.txt".to_string(), r"C:\work\b.txt".to_string()]
+        );
+    }
+
+    #[test]
+    fn open_paths_rejects_empty_and_missing() {
+        let settings = Settings::default();
+        assert!(open_paths(&settings, &[]).is_err());
+        assert!(open_paths(&settings, &["   ".to_string()]).is_err());
+
+        let missing = std::env::temp_dir()
+            .join("fqt-definitely-missing-file-xyz.txt")
+            .to_string_lossy()
+            .to_string();
+        let err = open_paths(&settings, &[missing]).unwrap_err();
+        assert!(err.contains("路径不存在"), "unexpected error: {err}");
     }
 
     /// explorer 只认 `/select,"路径"` 这一种写法：多一层引号或 `\"` 转义就会

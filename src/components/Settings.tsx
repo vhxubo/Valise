@@ -5,13 +5,17 @@ import { Button, Dialog, Input } from "nsh/base";
 import type { CustomMenu, Settings } from "folderquicktool-native";
 
 import { config, saveMenus, saveSettings, showSettings, tools } from "../store";
-import { CENTER_LAYER_STYLE, cls } from "../ui";
+import { CENTER_LAYER_STYLE, cls, shortPath } from "../ui";
 
-const CARD = "w-[760px] gap-3 rounded-xl border border-border bg-card p-4 shadow-2xl";
+const CARD = "w-[780px] gap-4 rounded-2xl border border-border bg-card p-5 shadow-2xl";
 const INPUT =
-  "h-8 rounded-md border border-input bg-background px-2 text-[12px] text-foreground";
+  "h-9 rounded-lg border border-input bg-background px-3 text-[13px] text-foreground";
 const AREA =
-  "h-24 rounded-md border border-input bg-background px-2 py-1 text-[12px] text-foreground";
+  "h-24 rounded-lg border border-input bg-background px-3 py-2 text-[12px] leading-relaxed text-foreground";
+const BTN_PRIMARY =
+  "h-8 items-center justify-center rounded-md bg-primary px-4 hover:bg-primary/90 active:bg-primary/80";
+const BTN_OUTLINE =
+  "h-8 items-center justify-center rounded-md border border-border bg-background px-4 hover:bg-accent active:bg-accent/70";
 
 function lines(text: string): string[] {
   const out: string[] = [];
@@ -31,8 +35,8 @@ function intOr(text: string, fallback: number, min: number, max: number): number
 function Field(props: { label: string; hint?: string; children: any }) {
   return (
     <View class="gap-1">
-      <Text class="text-[11px] font-medium text-foreground">{props.label}</Text>
-      {props.hint ? <Text class="text-[10px] text-muted-foreground">{props.hint}</Text> : null}
+      <Text class="text-[12px] font-medium text-foreground">{props.label}</Text>
+      {props.hint ? <Text class="text-[11px] text-muted-foreground">{props.hint}</Text> : null}
       {props.children}
     </View>
   );
@@ -40,10 +44,13 @@ function Field(props: { label: string; hint?: string; children: any }) {
 
 function SwitchRow(props: { label: string; hint: string; value: () => boolean; onChange: (v: boolean) => void }) {
   return (
-    <View class="flex-row items-center gap-3 rounded-md border border-border px-2 py-1.5" onPress={() => props.onChange(!props.value())}>
-      <View class="flex-1">
-        <Text class="text-[11px] text-foreground">{props.label}</Text>
-        <Text class="text-[10px] text-muted-foreground">{props.hint}</Text>
+    <View
+      class="flex-row items-center gap-3 rounded-lg border border-border bg-background px-3 py-2 hover:bg-accent/40"
+      onPress={() => props.onChange(!props.value())}
+    >
+      <View class="flex-1 gap-0.5">
+        <Text class="text-[12px] font-medium text-foreground">{props.label}</Text>
+        <Text class="text-[11px] text-muted-foreground">{props.hint}</Text>
       </View>
       <View
         class={cls(
@@ -57,15 +64,38 @@ function SwitchRow(props: { label: string; hint: string; value: () => boolean; o
   );
 }
 
+/** 分段控件的一段（与主界面同一种样式）。 */
 function Tab(props: { active: boolean; label: string; onPress: () => void }) {
   return (
     <View
-      class={cls("rounded-md px-3 py-1", props.active ? "bg-primary" : "hover:bg-accent")}
+      class={cls("rounded-md px-3 py-1", props.active ? "bg-card shadow-sm" : "hover:bg-accent/70")}
       onPress={props.onPress}
     >
-      <Text class={cls("text-[12px]", props.active ? "text-primary-foreground" : "text-muted-foreground")}>
+      <Text
+        class={cls(
+          "text-[12px]",
+          props.active ? "font-medium text-foreground" : "text-muted-foreground",
+        )}
+      >
         {props.label}
       </Text>
+    </View>
+  );
+}
+
+/** 工具探测结果的一行状态：彩色圆点 + 说明。 */
+function StatusLine(props: { ok: boolean; text: string }) {
+  return (
+    <View class="flex-row items-center gap-1.5" style={{ minWidth: 0 }}>
+      <View class={cls("size-1.5 shrink-0 rounded-full", props.ok ? "bg-success" : "bg-destructive")} />
+      <View class="flex-1" style={{ minWidth: 0 }}>
+        <Text
+          tooltip={props.text}
+          class={cls("text-[11px] truncate", props.ok ? "text-muted-foreground" : "text-destructive")}
+        >
+          {props.text}
+        </Text>
+      </View>
     </View>
   );
 }
@@ -143,257 +173,283 @@ export function SettingsPanel() {
   };
 
   return (
-    <Dialog open backdropClass="bg-black/50" style={CENTER_LAYER_STYLE} onOpenChange={(e) => !e.open && close()}>
+    <Dialog open backdropClass="bg-scrim" style={CENTER_LAYER_STYLE} onOpenChange={(e) => !e.open && close()}>
       <View class={CARD}>
-      <View class="flex-row items-center gap-2">
-        <Text class="text-[14px] font-semibold text-foreground">设置</Text>
-        <Text class="text-[10px] text-muted-foreground">
-          {tools()?.configPath ?? ""}
-        </Text>
-        <View class="flex-1" />
-        <View class="flex-row items-center gap-1 rounded-lg bg-muted p-0.5">
-          <Tab active={tab() === "search"} label="搜索" onPress={() => tab.set("search")} />
-          <Tab active={tab() === "admin"} label="管理员" onPress={() => tab.set("admin")} />
-          <Tab active={tab() === "menus"} label="右键菜单" onPress={() => tab.set("menus")} />
+        <View class="flex-row items-center gap-3">
+          <View class="gap-0.5" style={{ minWidth: 0 }}>
+            <Text class="text-[15px] font-semibold text-foreground">设置</Text>
+            <Text class="font-mono text-[10px] text-muted-foreground truncate">
+              {tools()?.configPath ?? ""}
+            </Text>
+          </View>
+          <View class="flex-1" />
+          <View class="flex-row items-center gap-0.5 rounded-lg bg-muted p-1">
+            <Tab active={tab() === "search"} label="搜索" onPress={() => tab.set("search")} />
+            <Tab active={tab() === "admin"} label="管理员" onPress={() => tab.set("admin")} />
+            <Tab active={tab() === "menus"} label="右键菜单" onPress={() => tab.set("menus")} />
+          </View>
         </View>
-      </View>
 
-      <Scroll class="max-h-[420px]">
-        {tab() === "search" ? (
-          <View class="gap-3 pr-1">
-            <View class="flex-row gap-3">
-              <View class="flex-1 gap-1">
-                <Field label="fd.exe 路径" hint="留空自动检测 PATH / scoop / winget">
-                  <Input class={INPUT} value={fdPath()} onChange={(e) => fdPath.set(e.value)} placeholder="C:\\tools\\fd.exe" />
-                </Field>
-                <Text class="text-[10px] text-muted-foreground">
-                  {tools()?.fd.available ? `✓ ${tools()!.fd.version} — ${tools()!.fd.path}` : "✗ 未找到"}
-                </Text>
-              </View>
-              <View class="flex-1 gap-1">
-                <Field label="rg.exe 路径" hint="留空自动检测">
-                  <Input class={INPUT} value={rgPath()} onChange={(e) => rgPath.set(e.value)} placeholder="C:\\tools\\rg.exe" />
-                </Field>
-                <Text class="text-[10px] text-muted-foreground">
-                  {tools()?.rg.available ? `✓ ${tools()!.rg.version} — ${tools()!.rg.path}` : "✗ 未找到"}
-                </Text>
-              </View>
-            </View>
-
-            <View class="gap-2 rounded-md border border-border bg-muted/30 p-2.5">
-              <Text class="text-[11px] font-medium text-foreground">打开程序（双击 / 右键「打开」文件时）</Text>
-              <View class="flex-row items-center gap-2">
-                <Text class="text-[10px] text-muted-foreground">用谁打开</Text>
-                <View class="flex-row items-center gap-1 rounded bg-muted p-0.5">
-                  <Tab active={openWith() === "winc"} label="winc" onPress={() => openWith.set("winc")} />
-                  <Tab active={openWith() === "default"} label="系统默认程序" onPress={() => openWith.set("default")} />
-                </View>
-                <View class="flex-1" />
-                <Text class="text-[10px] text-muted-foreground">文件夹始终用资源管理器打开</Text>
-              </View>
-              {openWith() === "winc" ? (
-                <View class="gap-1">
-                  <View class="flex-row items-center gap-2">
-                    <Text class="text-[10px] text-muted-foreground">窗口</Text>
-                    <View class="flex-row items-center gap-1 rounded bg-muted p-0.5">
-                      <Tab active={wincFresh()} label="每次新窗口" onPress={() => wincFresh.set(true)} />
-                      <Tab active={!wincFresh()} label="沿用已有窗口" onPress={() => wincFresh.set(false)} />
-                    </View>
-                    <View class="flex-1" />
-                  </View>
-                  <Text class="text-[10px] text-muted-foreground">
-                    {wincFresh()
-                      ? "每次打开都新起一个 winc 进程（-n），并关闭 winc 的「启动时恢复上次标签」，窗口里只有刚打开的这个文件"
-                      : "把文件作为新标签交给已在运行的 winc 窗口（winc 自己的配置不改动）"}
-                  </Text>
-                  <Field label="winc.exe 路径" hint="留空自动探测 PATH / %LOCALAPPDATA%\Programs\winc">
-                    <Input class={INPUT} value={wincPath()} onChange={(e) => wincPath.set(e.value)} placeholder="C:\\Users\\...\\winc.exe" />
+        <Scroll class="max-h-[440px]">
+          {tab() === "search" ? (
+            <View class="gap-3 pr-1">
+              <View class="flex-row gap-3">
+                <View class="flex-1 gap-1">
+                  <Field label="fd.exe 路径" hint="留空自动检测 PATH / scoop / winget">
+                    <Input class={INPUT} value={fdPath()} onChange={(e) => fdPath.set(e.value)} placeholder="C:\\tools\\fd.exe" />
                   </Field>
-                  <Text class="text-[10px] text-muted-foreground">
-                    {tools()?.winc.available ? `✓ ${tools()!.winc.path}` : "✗ 未找到 winc.exe"}
-                  </Text>
+                  <StatusLine
+                    ok={!!tools()?.fd.available}
+                    text={
+                      tools()?.fd.available
+                        ? `✓ ${tools()!.fd.version} — ${shortPath(tools()!.fd.path, 36)}`
+                        : "✗ 未找到"
+                    }
+                  />
                 </View>
-              ) : null}
-            </View>
-
-            <Field label="跳过的目录" hint="每行一个，传给 fd -E 与 rg -g '!**/目录/**'">
-              <Input class={AREA} multiline value={excludes()} onChange={(e) => excludes.set(e.value)} />
-            </Field>
-
-            <View class="flex-row gap-3">
-              <View class="flex-1">
-                <Field label="文本搜索文件大小上限（MB）" hint="rg --max-filesize">
-                  <Input class={INPUT} value={maxSize()} onChange={(e) => maxSize.set(e.value)} />
-                </Field>
+                <View class="flex-1 gap-1">
+                  <Field label="rg.exe 路径" hint="留空自动检测">
+                    <Input class={INPUT} value={rgPath()} onChange={(e) => rgPath.set(e.value)} placeholder="C:\\tools\\rg.exe" />
+                  </Field>
+                  <StatusLine
+                    ok={!!tools()?.rg.available}
+                    text={
+                      tools()?.rg.available
+                        ? `✓ ${tools()!.rg.version} — ${shortPath(tools()!.rg.path, 36)}`
+                        : "✗ 未找到"
+                    }
+                  />
+                </View>
               </View>
-              <View class="flex-1">
-                <Field label="结果上限" hint="超出即截断">
-                  <Input class={INPUT} value={maxResults()} onChange={(e) => maxResults.set(e.value)} />
-                </Field>
-              </View>
-              <View class="flex-1">
-                <Field label="每文件匹配行上限" hint="rg --max-count">
-                  <Input class={INPUT} value={maxMatches()} onChange={(e) => maxMatches.set(e.value)} />
-                </Field>
-              </View>
-            </View>
 
-            <Field label="文本搜索的文件后缀白名单" hint="逗号或换行分隔；空表示不限（仍受大小上限约束）">
-              <Input class={AREA} multiline value={textExts()} onChange={(e) => textExts.set(e.value)} />
-            </Field>
-
-            <SwitchRow
-              label="遵守 .gitignore 等忽略文件"
-              hint="关闭时用 --no-ignore，结果更可预期"
-              value={respectIgnore}
-              onChange={(v) => respectIgnore.set(v)}
-            />
-            <SwitchRow
-              label="跟随符号链接 / junction"
-              hint="可能造成重复遍历，默认关闭"
-              value={followLinks}
-              onChange={(v) => followLinks.set(v)}
-            />
-          </View>
-        ) : null}
-
-        {tab() === "admin" ? (
-          <View class="gap-3 pr-1">
-            <Field
-              label="允许「管理员打开」的后缀白名单"
-              hint="只有这些后缀才会提权启动；其它类型（.txt / .log …）会被直接拦截并提示"
-            >
-              <Input class={AREA} multiline value={adminExts()} onChange={(e) => adminExts.set(e.value)} />
-            </Field>
-            <View class="rounded-md border border-border bg-muted/40 p-2">
-              <Text class="text-[11px] leading-relaxed text-muted-foreground">
-                提权通过 `Start-Process -Verb RunAs` 完成，脚本用 -EncodedCommand 传入以避免多层引号；
-                提权进程的工作目录不可靠，脚本里已先 Set-Location 到目标目录。
-                另外：本工具自身以管理员身份运行时，会因 UIPI 收不到普通权限资源管理器的拖放。
-              </Text>
-            </View>
-          </View>
-        ) : null}
-
-        {tab() === "menus" ? (
-          <View class="gap-2 pr-1">
-            <View class="flex-row items-center gap-2">
-              <Text class="text-[11px] text-muted-foreground">
-                占位符：{"{file} {file_q} {dir} {dir_q} {name} {ext} {group} {folder} {line}"}
-              </Text>
-              <View class="flex-1" />
-              <View class="rounded px-2 py-1 hover:bg-accent" onPress={addMenu}>
-                <Text class="text-[11px] text-primary">+ 新增菜单项</Text>
-              </View>
-            </View>
-
-            <Each of={menus()}>
-              {(m) => (
-                <View class="gap-1.5 rounded-md border border-border p-2">
-                  <View class="flex-row items-center gap-2">
-                    <Text class="text-[12px] font-medium text-foreground">{m().label}</Text>
-                    <View class="rounded bg-muted px-1.5">
-                      <Text class="text-[9px] text-muted-foreground">{m().target}</Text>
-                    </View>
-                    <View class="rounded bg-muted px-1.5">
-                      <Text class="text-[9px] text-muted-foreground">{m().mode}</Text>
-                    </View>
-                    <View class="flex-1" />
-                    <View
-                      class="rounded px-1.5 py-0.5 hover:bg-accent"
-                      onPress={() => patchMenu(m().id, { enabled: !m().enabled })}
-                    >
-                      <Text class={cls("text-[10px]", m().enabled ? "text-primary" : "text-muted-foreground")}>
-                        {m().enabled ? "已启用" : "已停用"}
-                      </Text>
-                    </View>
-                    <View
-                      class="rounded px-1.5 py-0.5 hover:bg-accent"
-                      onPress={() => editing.set(editing() === m().id ? null : m().id)}
-                    >
-                      <Text class="text-[10px] text-foreground">
-                        {editing() === m().id ? "收起" : "编辑"}
-                      </Text>
-                    </View>
-                    <View class="rounded px-1.5 py-0.5 hover:bg-destructive/10" onPress={() => removeMenu(m().id)}>
-                      <Text class="text-[10px] text-destructive">删除</Text>
-                    </View>
+              <View class="gap-2.5 rounded-xl border border-border bg-muted/30 p-3">
+                <Text class="text-[12px] font-medium text-foreground">打开程序（双击 / 右键「打开」文件时）</Text>
+                <View class="flex-row items-center gap-2">
+                  <Text class="text-[11px] text-muted-foreground">用谁打开</Text>
+                  <View class="flex-row items-center gap-0.5 rounded-lg bg-muted p-1">
+                    <Tab active={openWith() === "winc"} label="winc" onPress={() => openWith.set("winc")} />
+                    <Tab active={openWith() === "default"} label="系统默认程序" onPress={() => openWith.set("default")} />
                   </View>
-
-                  {editing() === m().id ? (
-                    <View class="gap-1.5">
-                      <View class="flex-row gap-2">
-                        <View class="flex-1">
-                          <Field label="名称">
-                            <Input
-                              class={INPUT}
-                              value={m().label}
-                              onChange={(e) => patchMenu(m().id, { label: e.value })}
-                            />
-                          </Field>
-                        </View>
-                        <View class="flex-1">
-                          <Field label="生效后缀（空=不限）">
-                            <Input
-                              class={INPUT}
-                              value={m().extensions.join(", ")}
-                              onChange={(e) => patchMenu(m().id, { extensions: lines(e.value) })}
-                            />
-                          </Field>
-                        </View>
-                      </View>
-                      <View class="flex-row items-center gap-2">
-                        <Text class="text-[10px] text-muted-foreground">适用对象</Text>
-                        <View class="flex-row items-center gap-1 rounded bg-muted p-0.5">
-                          <Tab active={m().target === "file"} label="文件" onPress={() => patchMenu(m().id, { target: "file" })} />
-                          <Tab active={m().target === "folder"} label="文件夹" onPress={() => patchMenu(m().id, { target: "folder" })} />
-                          <Tab active={m().target === "group"} label="分组" onPress={() => patchMenu(m().id, { target: "group" })} />
-                        </View>
-                        <View class="flex-1" />
-                        <Text class="text-[10px] text-muted-foreground">执行方式</Text>
-                        <View class="flex-row items-center gap-1 rounded bg-muted p-0.5">
-                          <Tab active={m().mode === "powershell"} label="PowerShell" onPress={() => patchMenu(m().id, { mode: "powershell" })} />
-                          <Tab active={m().mode === "elevated"} label="提权" onPress={() => patchMenu(m().id, { mode: "elevated" })} />
-                          <Tab active={m().mode === "shell"} label="cmd" onPress={() => patchMenu(m().id, { mode: "shell" })} />
-                        </View>
-                      </View>
-                      <Field label="命令模板">
-                        <Input
-                          class={AREA}
-                          multiline
-                          value={m().template}
-                          onChange={(e) => patchMenu(m().id, { template: e.value })}
-                        />
-                      </Field>
-                    </View>
-                  ) : (
-                    <Text class="font-mono text-[10px] text-muted-foreground truncate">{m().template}</Text>
-                  )}
+                  <View class="flex-1" />
+                  <Text class="text-[11px] text-muted-foreground">文件夹始终用资源管理器打开</Text>
                 </View>
-              )}
-            </Each>
-          </View>
-        ) : null}
-      </Scroll>
+                {openWith() === "winc" ? (
+                  <View class="gap-2">
+                    <View class="flex-row items-center gap-2">
+                      <Text class="text-[11px] text-muted-foreground">窗口</Text>
+                      <View class="flex-row items-center gap-0.5 rounded-lg bg-muted p-1">
+                        <Tab active={wincFresh()} label="每次新窗口" onPress={() => wincFresh.set(true)} />
+                        <Tab active={!wincFresh()} label="沿用已有窗口" onPress={() => wincFresh.set(false)} />
+                      </View>
+                      <View class="flex-1" />
+                    </View>
+                    <Text class="text-[11px] leading-relaxed text-muted-foreground">
+                      {wincFresh()
+                        ? "每次打开都新起一个 winc 进程（-n），并关闭 winc 的「启动时恢复上次标签」，窗口里只有刚打开的这个文件"
+                        : "把文件作为新标签交给已在运行的 winc 窗口（winc 自己的配置不改动）"}
+                    </Text>
+                    <Field label="winc.exe 路径" hint="留空自动探测 PATH / %LOCALAPPDATA%\\Programs\\winc">
+                      <Input class={INPUT} value={wincPath()} onChange={(e) => wincPath.set(e.value)} placeholder="C:\\Users\\...\\winc.exe" />
+                    </Field>
+                    <StatusLine
+                      ok={!!tools()?.winc.available}
+                      text={
+                        tools()?.winc.available
+                          ? `✓ ${shortPath(tools()!.winc.path, 52)}`
+                          : "✗ 未找到 winc.exe"
+                      }
+                    />
+                  </View>
+                ) : null}
+              </View>
 
-      <View class="flex-row items-center gap-2">
-        <Text class="text-[10px] text-muted-foreground">
-          配置保存在 %LOCALAPPDATA%\FolderQuickTool\config.json
-        </Text>
-        <View class="flex-1" />
-        <Button class="items-center justify-center rounded-md border border-border px-3 py-1.5" onPress={close}>
-          <Text class="text-[12px] text-foreground">取消</Text>
-        </Button>
-        {tab() === "menus" ? (
-          <Button class="items-center justify-center rounded-md bg-primary px-3 py-1.5" onPress={saveAllMenus}>
-            <Text class="text-[12px] text-primary-foreground">保存菜单</Text>
+              <Field label="跳过的目录" hint="每行一个，传给 fd -E 与 rg -g '!**/目录/**'">
+                <Input class={AREA} multiline value={excludes()} onChange={(e) => excludes.set(e.value)} />
+              </Field>
+
+              <View class="flex-row gap-3">
+                <View class="flex-1">
+                  <Field label="文本搜索文件大小上限（MB）" hint="rg --max-filesize">
+                    <Input class={INPUT} value={maxSize()} onChange={(e) => maxSize.set(e.value)} />
+                  </Field>
+                </View>
+                <View class="flex-1">
+                  <Field label="结果上限" hint="超出即截断">
+                    <Input class={INPUT} value={maxResults()} onChange={(e) => maxResults.set(e.value)} />
+                  </Field>
+                </View>
+                <View class="flex-1">
+                  <Field label="每文件匹配行上限" hint="rg --max-count">
+                    <Input class={INPUT} value={maxMatches()} onChange={(e) => maxMatches.set(e.value)} />
+                  </Field>
+                </View>
+              </View>
+
+              <Field label="文本搜索的文件后缀白名单" hint="逗号或换行分隔；空表示不限（仍受大小上限约束）">
+                <Input class={AREA} multiline value={textExts()} onChange={(e) => textExts.set(e.value)} />
+              </Field>
+
+              <SwitchRow
+                label="遵守 .gitignore 等忽略文件"
+                hint="关闭时用 --no-ignore，结果更可预期"
+                value={respectIgnore}
+                onChange={(v) => respectIgnore.set(v)}
+              />
+              <SwitchRow
+                label="跟随符号链接 / junction"
+                hint="可能造成重复遍历，默认关闭"
+                value={followLinks}
+                onChange={(v) => followLinks.set(v)}
+              />
+            </View>
+          ) : null}
+
+          {tab() === "admin" ? (
+            <View class="gap-3 pr-1">
+              <Field
+                label="允许「管理员打开」的后缀白名单"
+                hint="只有这些后缀才会提权启动；其它类型（.txt / .log …）会被直接拦截并提示"
+              >
+                <Input class={AREA} multiline value={adminExts()} onChange={(e) => adminExts.set(e.value)} />
+              </Field>
+              <View class="gap-1.5 rounded-xl border border-border bg-muted/30 p-3">
+                <Text class="text-[12px] font-medium text-foreground">实现说明</Text>
+                <Text class="text-[11px] leading-relaxed text-muted-foreground">
+                  提权通过 `Start-Process -Verb RunAs` 完成，脚本用 -EncodedCommand 传入以避免多层引号；
+                  提权进程的工作目录不可靠，脚本里已先 Set-Location 到目标目录。
+                  另外：本工具自身以管理员身份运行时，会因 UIPI 收不到普通权限资源管理器的拖放。
+                </Text>
+              </View>
+            </View>
+          ) : null}
+
+          {tab() === "menus" ? (
+            <View class="gap-2 pr-1">
+              <View class="flex-row items-center gap-2">
+                <Text class="text-[11px] text-muted-foreground">
+                  占位符：{"{file} {file_q} {dir} {dir_q} {name} {ext} {group} {folder} {line}"}
+                </Text>
+                <View class="flex-1" />
+                <View class="rounded-md px-2 py-1 hover:bg-primary/10 active:bg-primary/15" onPress={addMenu}>
+                  <Text class="text-[11px] font-medium text-primary">+ 新增菜单项</Text>
+                </View>
+              </View>
+
+              <Each of={menus()}>
+                {(m) => (
+                  <View class="gap-2 rounded-xl border border-border bg-background p-2.5">
+                    <View class="flex-row items-center gap-2">
+                      <Text class="text-[12px] font-medium text-foreground">{m().label}</Text>
+                      <View class="rounded bg-muted px-1.5 py-0.5">
+                        <Text class="text-[9px] text-muted-foreground">{m().target}</Text>
+                      </View>
+                      <View class="rounded bg-muted px-1.5 py-0.5">
+                        <Text class="text-[9px] text-muted-foreground">{m().mode}</Text>
+                      </View>
+                      <View class="flex-1" />
+                      <View
+                        class={cls(
+                          "rounded-md px-2 py-1",
+                          m().enabled ? "bg-success/10 hover:bg-success/15" : "hover:bg-accent",
+                        )}
+                        onPress={() => patchMenu(m().id, { enabled: !m().enabled })}
+                      >
+                        <Text
+                          class={cls(
+                            "text-[10px] font-medium",
+                            m().enabled ? "text-success" : "text-muted-foreground",
+                          )}
+                        >
+                          {m().enabled ? "已启用" : "已停用"}
+                        </Text>
+                      </View>
+                      <View
+                        class="rounded-md px-2 py-1 hover:bg-accent"
+                        onPress={() => editing.set(editing() === m().id ? null : m().id)}
+                      >
+                        <Text class="text-[10px] font-medium text-foreground">
+                          {editing() === m().id ? "收起" : "编辑"}
+                        </Text>
+                      </View>
+                      <View class="rounded-md px-2 py-1 hover:bg-destructive/10" onPress={() => removeMenu(m().id)}>
+                        <Text class="text-[10px] font-medium text-destructive">删除</Text>
+                      </View>
+                    </View>
+
+                    {editing() === m().id ? (
+                      <View class="gap-2">
+                        <View class="flex-row gap-2">
+                          <View class="flex-1">
+                            <Field label="名称">
+                              <Input
+                                class={INPUT}
+                                value={m().label}
+                                onChange={(e) => patchMenu(m().id, { label: e.value })}
+                              />
+                            </Field>
+                          </View>
+                          <View class="flex-1">
+                            <Field label="生效后缀（空=不限）">
+                              <Input
+                                class={INPUT}
+                                value={m().extensions.join(", ")}
+                                onChange={(e) => patchMenu(m().id, { extensions: lines(e.value) })}
+                              />
+                            </Field>
+                          </View>
+                        </View>
+                        <View class="flex-row items-center gap-2">
+                          <Text class="text-[11px] text-muted-foreground">适用对象</Text>
+                          <View class="flex-row items-center gap-0.5 rounded-lg bg-muted p-1">
+                            <Tab active={m().target === "file"} label="文件" onPress={() => patchMenu(m().id, { target: "file" })} />
+                            <Tab active={m().target === "folder"} label="文件夹" onPress={() => patchMenu(m().id, { target: "folder" })} />
+                            <Tab active={m().target === "group"} label="分组" onPress={() => patchMenu(m().id, { target: "group" })} />
+                          </View>
+                          <View class="flex-1" />
+                          <Text class="text-[11px] text-muted-foreground">执行方式</Text>
+                          <View class="flex-row items-center gap-0.5 rounded-lg bg-muted p-1">
+                            <Tab active={m().mode === "powershell"} label="PowerShell" onPress={() => patchMenu(m().id, { mode: "powershell" })} />
+                            <Tab active={m().mode === "elevated"} label="提权" onPress={() => patchMenu(m().id, { mode: "elevated" })} />
+                            <Tab active={m().mode === "shell"} label="cmd" onPress={() => patchMenu(m().id, { mode: "shell" })} />
+                          </View>
+                        </View>
+                        <Field label="命令模板">
+                          <Input
+                            class={AREA}
+                            multiline
+                            value={m().template}
+                            onChange={(e) => patchMenu(m().id, { template: e.value })}
+                          />
+                        </Field>
+                      </View>
+                    ) : (
+                      <Text class="font-mono text-[11px] text-muted-foreground truncate">{m().template}</Text>
+                    )}
+                  </View>
+                )}
+              </Each>
+            </View>
+          ) : null}
+        </Scroll>
+
+        <View class="flex-row items-center gap-2 border-t border-border pt-3">
+          <Text class="text-[11px] text-muted-foreground">
+            配置保存在 %LOCALAPPDATA%\FolderQuickTool\config.json
+          </Text>
+          <View class="flex-1" />
+          <Button class={BTN_OUTLINE} onPress={close}>
+            <Text class="text-[12px] font-medium text-foreground">取消</Text>
           </Button>
-        ) : (
-          <Button class="items-center justify-center rounded-md bg-primary px-3 py-1.5" onPress={save}>
-            <Text class="text-[12px] text-primary-foreground">保存设置</Text>
-          </Button>
-        )}
-      </View>
+          {tab() === "menus" ? (
+            <Button class={BTN_PRIMARY} onPress={saveAllMenus}>
+              <Text class="text-[12px] font-medium text-primary-foreground">保存菜单</Text>
+            </Button>
+          ) : (
+            <Button class={BTN_PRIMARY} onPress={save}>
+              <Text class="text-[12px] font-medium text-primary-foreground">保存设置</Text>
+            </Button>
+          )}
+        </View>
       </View>
     </Dialog>
   );

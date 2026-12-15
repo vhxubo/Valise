@@ -40,6 +40,21 @@ const ITEM =
 const ITEM_DANGER =
   "rounded-md px-3 py-1.5 text-sm text-destructive hover:bg-destructive/10 focus:bg-destructive/10";
 
+/** 仓库类型徽标的配色：git 用暖色、svn 用主色，其余走中性灰。 */
+function kindTone(kind: string): string {
+  const k = kind.toLowerCase();
+  if (k === "git") return "bg-warning/15";
+  if (k === "svn") return "bg-primary/10";
+  return "bg-muted";
+}
+
+function kindText(kind: string): string {
+  const k = kind.toLowerCase();
+  if (k === "git") return "text-warning";
+  if (k === "svn") return "text-primary";
+  return "text-muted-foreground";
+}
+
 function MenuLabel(props: { text: string }) {
   return <Text class="text-sm">{props.text}</Text>;
 }
@@ -70,6 +85,23 @@ function customMenus(target: string) {
  */
 const pressState = { at: 0, key: "" };
 
+/** 工具就绪状态的小徽标（fd / rg）。 */
+function ToolPill(props: { name: string; ok: () => boolean; tip: () => string }) {
+  return (
+    <View
+      tooltip={props.tip()}
+      class={cls(
+        "rounded-md px-1.5 py-0.5",
+        props.ok() ? "bg-success/10" : "bg-destructive/10",
+      )}
+    >
+      <Text class={cls("text-[10px] font-medium", props.ok() ? "text-success" : "text-destructive")}>
+        {props.name}
+      </Text>
+    </View>
+  );
+}
+
 /** 一个固定文件夹行（单击选中/多选；双击在资源管理器中打开；右键更多操作）。 */
 function FolderRow(props: { row: () => FolderTreeRow; group: () => Group }) {
   const r = props.row;
@@ -87,8 +119,8 @@ function FolderRow(props: { row: () => FolderTreeRow; group: () => Group }) {
         <View
           testID={`folder-${f().name}`}
           class={cls(
-            "flex-row items-center gap-1.5 rounded-md border px-1.5 py-1",
-            picked() ? "border-primary bg-primary/15" : "border-transparent hover:bg-accent/60",
+            "flex-row items-center gap-1.5 rounded-lg border px-1.5 py-1.5",
+            picked() ? "border-primary/40 bg-primary/10" : "border-transparent hover:bg-accent/70",
           )}
           onPress={(e) => {
             if (isDoubleClick(pressState, f().id, e.clickCount)) {
@@ -99,21 +131,37 @@ function FolderRow(props: { row: () => FolderTreeRow; group: () => Group }) {
             }
           }}
         >
-          <Text class={cls("text-[12px]", picked() ? "text-primary" : "text-muted-foreground")}>
-            {picked() ? "☑" : "☐"}
-          </Text>
-          <Text class="font-mono text-[11px] text-muted-foreground">{r().prefix}</Text>
-          <View class="flex-1" style={{ minWidth: 0 }}>
-            <View class="flex-row items-center gap-1">
+          <View
+            class={cls(
+              "size-4 shrink-0 items-center justify-center rounded border",
+              picked() ? "border-primary bg-primary" : "border-input bg-card",
+            )}
+          >
+            {picked() ? <Text class="text-[10px] font-bold text-primary-foreground">✓</Text> : null}
+          </View>
+          {r().prefix ? (
+            <Text class="shrink-0 font-mono text-[11px] text-muted-foreground/70">{r().prefix}</Text>
+          ) : null}
+          <View class="flex-1 gap-0.5" style={{ minWidth: 0 }}>
+            <View class="flex-row items-center gap-1.5" style={{ minWidth: 0 }}>
               {f().repoKind ? (
-                <View class="rounded bg-muted px-1">
-                  <Text class="text-[9px] font-semibold uppercase text-foreground">{f().repoKind}</Text>
+                <View class={cls("shrink-0 rounded px-1 py-px", kindTone(f().repoKind))}>
+                  <Text class={cls("text-[9px] font-semibold uppercase", kindText(f().repoKind))}>
+                    {f().repoKind}
+                  </Text>
                 </View>
               ) : null}
-              <Text class="text-[13px] text-foreground truncate">{f().name}</Text>
+              <View class="flex-1" style={{ minWidth: 0 }}>
+                <Text class="text-[13px] font-medium text-foreground truncate">{f().name}</Text>
+              </View>
             </View>
-            <Text class={cls("text-[11px] truncate", f().exists ? "text-muted-foreground" : "text-destructive")}>
-              {f().exists ? shortPath(f().path, 38) : "路径不存在"}
+            <Text
+              class={cls(
+                "text-[11px] truncate",
+                f().exists ? "text-muted-foreground" : "text-destructive",
+              )}
+            >
+              {f().exists ? shortPath(f().path, 40) : "路径不存在"}
             </Text>
           </View>
         </View>
@@ -179,8 +227,8 @@ function GroupCard(props: { group: () => Group }) {
   return (
     <View
       class={cls(
-        "gap-0.5 rounded-lg border p-1.5",
-        hovered() ? "border-primary bg-primary/10" : "border-border bg-background/50",
+        "gap-0.5 rounded-xl border p-2",
+        hovered() ? "border-primary bg-primary/5" : "border-sidebar-border bg-card",
       )}
       onFileDragEnter={() => dragGroup.set(g().id)}
       onFileDragLeave={() => {
@@ -197,13 +245,18 @@ function GroupCard(props: { group: () => Group }) {
         onClose={later.flush}
         popupClass={POPUP}
         trigger={
-          <View testID={`group-${g().id}`} class="flex-row items-center gap-2 px-1 py-1">
+          <View
+            testID={`group-${g().id}`}
+            class="flex-row items-center gap-2 rounded-lg px-1.5 py-1.5 hover:bg-accent/60"
+          >
             <Text class="text-[13px] font-semibold text-foreground truncate">{g().name}</Text>
-            <View class="rounded-full bg-muted px-1.5">
-              <Text class="text-[10px] text-muted-foreground">{g().folders.length}</Text>
+            <View class="rounded-full bg-muted px-2 py-0.5">
+              <Text class="text-[10px] font-medium text-muted-foreground">{g().folders.length}</Text>
             </View>
             <View class="flex-1" />
-            <Text class="text-[10px] text-primary">{hovered() ? "松开绑定" : ""}</Text>
+            {hovered() ? (
+              <Text class="text-[10px] font-medium text-primary">松开绑定</Text>
+            ) : null}
           </View>
         }
       >
@@ -261,7 +314,9 @@ function GroupCard(props: { group: () => Group }) {
       <Each of={folderTreeRows(g())}>{(row) => <FolderRow row={row} group={g} />}</Each>
 
       {g().folders.length === 0 ? (
-        <Text class="px-1.5 py-2 text-[11px] text-muted-foreground">拖一个文件夹到这里绑定</Text>
+        <View class="mx-0.5 mb-0.5 items-center justify-center rounded-lg border border-dashed border-sidebar-border py-3">
+          <Text class="text-[11px] text-muted-foreground">拖一个文件夹到这里绑定</Text>
+        </View>
       ) : null}
     </View>
   );
@@ -278,30 +333,37 @@ export function Sidebar() {
   };
 
   return (
-    <View class="border-r border-border bg-card" style={{ width: 300, flexShrink: 0 }}>
+    <View class="border-r border-sidebar-border bg-sidebar" style={{ width: 304, flexShrink: 0 }}>
       {/* 品牌区 */}
-      <View class="flex-row items-center gap-2 border-b border-border px-3 py-2.5">
-        <View class="size-7 items-center justify-center rounded-md bg-primary">
-          <Text class="text-[11px] font-bold text-primary-foreground">FQ</Text>
+      <View class="flex-row items-center gap-2.5 border-b border-sidebar-border px-4 py-3">
+        <View class="size-8 shrink-0 items-center justify-center rounded-lg bg-primary">
+          <Text class="text-[12px] font-bold text-primary-foreground">FQ</Text>
         </View>
-        <View class="flex-1">
-          <Text class="text-[13px] font-semibold text-foreground">FolderQuickTool</Text>
-          <Text class="text-[10px] text-muted-foreground truncate">
-            {folderTotal()} 个固定文件夹 · fd {tools()?.fd.available ? "✓" : "✗"} · rg{" "}
-            {tools()?.rg.available ? "✓" : "✗"}
-          </Text>
+        <View class="flex-1 gap-0.5" style={{ minWidth: 0 }}>
+          <Text class="text-[14px] font-semibold text-foreground truncate">FolderQuickTool</Text>
+          <Text class="text-[11px] text-muted-foreground truncate">{folderTotal()} 个固定文件夹</Text>
+        </View>
+        <View class="flex-row items-center gap-1">
+          <ToolPill
+            name="fd"
+            ok={() => !!tools()?.fd.available}
+            tip={() => (tools()?.fd.available ? `fd ${tools()?.fd.version || ""}` : "未检测到 fd")}
+          />
+          <ToolPill
+            name="rg"
+            ok={() => !!tools()?.rg.available}
+            tip={() => (tools()?.rg.available ? `rg ${tools()?.rg.version || ""}` : "未检测到 rg")}
+          />
         </View>
       </View>
 
       {/* 生效范围 */}
-      <View class="gap-1.5 border-b border-border px-3 py-2">
+      <View class="gap-2 border-b border-sidebar-border px-4 py-3">
         <View class="flex-row items-center">
-          <Text class="text-[11px] font-medium text-muted-foreground">
-            生效范围（只搜这些组）
-          </Text>
+          <Text class="text-[11px] font-medium text-muted-foreground">生效范围</Text>
           <View class="flex-1" />
-          <View class="rounded px-1.5 py-0.5 hover:bg-accent" onPress={() => activateAllGroups()}>
-            <Text class="text-[11px] text-primary">全部</Text>
+          <View class="rounded-md px-2 py-0.5 hover:bg-accent active:bg-accent/70" onPress={() => activateAllGroups()}>
+            <Text class="text-[11px] font-medium text-primary">全部</Text>
           </View>
         </View>
         <View class="flex-row flex-wrap gap-1.5">
@@ -311,13 +373,18 @@ export function Sidebar() {
               return (
                 <View
                   class={cls(
-                    "flex-row items-center gap-1 rounded-full border px-2 py-0.5",
-                    on() ? "border-primary bg-primary/15" : "border-border bg-background",
+                    "flex-row items-center gap-1 rounded-full border px-2.5 py-1",
+                    on()
+                      ? "border-primary/30 bg-primary/10"
+                      : "border-sidebar-border bg-card hover:bg-accent/60",
                   )}
                   onPress={() => toggleGroupActive(g().id)}
                 >
                   <Text
-                    class={cls("text-[11px]", on() ? "text-primary" : "text-muted-foreground")}
+                    class={cls(
+                      "text-[11px]",
+                      on() ? "font-medium text-primary" : "text-muted-foreground",
+                    )}
                   >
                     {on() ? "●" : "○"} {g().name}
                   </Text>
@@ -329,28 +396,26 @@ export function Sidebar() {
       </View>
 
       {/* 文件夹选择：优先级高于分组生效范围 */}
-      <View class="gap-1 border-b border-border px-3 py-2">
+      <View class="gap-1 border-b border-sidebar-border px-4 py-3">
         <View class="flex-row items-center">
-          <Text class="text-[11px] font-medium text-muted-foreground">
-            文件夹范围（选中后只搜这些）
-          </Text>
+          <Text class="text-[11px] font-medium text-muted-foreground">文件夹范围</Text>
           <View class="flex-1" />
           {selectedFolderIds().length > 0 ? (
-            <View class="rounded px-1.5 py-0.5 hover:bg-accent" onPress={() => clearFolderSelection()}>
-              <Text class="text-[11px] text-primary">清空选择</Text>
+            <View class="rounded-md px-2 py-0.5 hover:bg-accent active:bg-accent/70" onPress={() => clearFolderSelection()}>
+              <Text class="text-[11px] font-medium text-primary">清空选择</Text>
             </View>
           ) : null}
         </View>
-        <Text class="text-[10px] text-muted-foreground">
+        <Text class="text-[11px] leading-relaxed text-muted-foreground">
           {selectedFolderIds().length > 0
             ? `已选 ${selectedFolderIds().length} 个 · Ctrl 多选 · Shift 连选 · 再点一次取消`
-            : "单击选中（双击打开文件夹）；Ctrl 多选、Shift 连选；不选则按上面的生效范围搜索"}
+            : "单击选中后只搜选中项 · 双击打开 · 不选则按生效范围"}
         </Text>
       </View>
 
       {/* 分组列表 */}
-      <Scroll class="flex-1 px-2 py-2">
-        <View class="gap-1.5">
+      <Scroll class="flex-1 px-3 py-3">
+        <View class="gap-2">
           <Each of={groups()}>{(g) => <GroupCard group={g} />}</Each>
         </View>
       </Scroll>
@@ -359,8 +424,8 @@ export function Sidebar() {
       <View
         testID="bind-zone"
         class={cls(
-          "mx-2 mb-2 items-center justify-center rounded-lg border border-dashed py-3",
-          dragBind() ? "border-primary bg-primary/10" : "border-border bg-background/40",
+          "mx-3 mb-3 flex-row items-center gap-2.5 rounded-xl border border-dashed px-3 py-2.5",
+          dragBind() ? "border-primary bg-primary/10" : "border-border bg-card",
         )}
         onFileDragEnter={() => dragBind.set(true)}
         onFileDragLeave={() => dragBind.set(false)}
@@ -371,18 +436,30 @@ export function Sidebar() {
           bindPaths(e.uris, target);
         }}
       >
-        <Text class={cls("text-[11px]", dragBind() ? "text-primary" : "text-muted-foreground")}>
-          {dragBind() ? "松开即绑定到生效分组" : "把文件夹拖到这里快速绑定"}
-        </Text>
-        <Text class="text-[10px] text-muted-foreground">支持多个；非文件夹会被拒绝</Text>
+        <View
+          class={cls(
+            "size-8 shrink-0 items-center justify-center rounded-lg",
+            dragBind() ? "bg-primary/15" : "bg-muted",
+          )}
+        >
+          <Text class={cls("text-[14px] font-semibold", dragBind() ? "text-primary" : "text-muted-foreground")}>
+            +
+          </Text>
+        </View>
+        <View class="flex-1 gap-0.5" style={{ minWidth: 0 }}>
+          <Text class={cls("text-[12px] font-medium", dragBind() ? "text-primary" : "text-foreground")}>
+            {dragBind() ? "松开即绑定到生效分组" : "把文件夹拖到这里快速绑定"}
+          </Text>
+          <Text class="text-[10px] text-muted-foreground truncate">支持多个 · 非文件夹会被拒绝</Text>
+        </View>
       </View>
 
       {/* 底部操作 */}
-      <View class="flex-row items-center gap-1 border-t border-border px-2 py-2">
+      <View class="flex-row items-center gap-1 border-t border-sidebar-border px-3 py-2">
         {creating() ? (
           <View class="flex-1 flex-row items-center gap-1">
             <Input
-              class="h-7 flex-1 rounded border border-input bg-background px-2 text-[12px] text-foreground"
+              class="h-8 flex-1 rounded-md border border-input bg-background px-2 text-[12px] text-foreground"
               value={draft()}
               placeholder="分组名"
               autoFocus
@@ -393,21 +470,24 @@ export function Sidebar() {
                 cancelCreate();
               }}
             />
-            <View class="rounded px-1.5 py-1 hover:bg-accent" onPress={cancelCreate}>
+            <View class="rounded-md px-2 py-1.5 hover:bg-accent" onPress={cancelCreate}>
               <Text class="text-[11px] text-muted-foreground">取消</Text>
             </View>
           </View>
         ) : (
           <View
-            class="rounded px-1.5 py-1 hover:bg-accent"
+            class="flex-row items-center rounded-md px-2.5 py-1.5 hover:bg-primary/10 active:bg-primary/15"
             onPress={() => creating.set(true)}
           >
-            <Text class="text-[12px] text-primary">+ 新建分组</Text>
+            <Text class="text-[12px] font-medium text-primary">+ 新建分组</Text>
           </View>
         )}
         <View class="flex-1" />
-        <View class="rounded px-1.5 py-1 hover:bg-accent" onPress={() => showSettings.set(true)}>
-          <Text class="text-[12px] text-foreground">设置</Text>
+        <View
+          class="flex-row items-center rounded-md px-2.5 py-1.5 hover:bg-accent active:bg-accent/70"
+          onPress={() => showSettings.set(true)}
+        >
+          <Text class="text-[12px] font-medium text-foreground">设置</Text>
         </View>
       </View>
     </View>
