@@ -12,8 +12,8 @@ import {
   type TestApp,
 } from "./test-helpers";
 
-const GIT_FIXTURE = "C:\\Users\\92512\\Documents\\dev\\FolderQuickTool\\test-fixtures-vcs\\git-demo";
-const SVN_FIXTURE = "C:\\Users\\92512\\Documents\\dev\\FolderQuickTool\\test-fixtures-vcs\\svn-demo";
+const GIT_FIXTURE = "C:\\Users\\92512\\Documents\\dev\\Valise\\test-fixtures-vcs\\git-demo";
+const SVN_FIXTURE = "C:\\Users\\92512\\Documents\\dev\\Valise\\test-fixtures-vcs\\svn-demo";
 
 /** 绑定夹具仓库（仓库层级弹窗默认全选确认），并只选中它作为搜索范围。 */
 async function bindAndScope(app: TestApp, path: string, folderName: string) {

@@ -6,7 +6,7 @@ import { expect, open, test } from "nsh/test";
 
 import { DESKTOP, addPathViaMenu, boot, type TestApp } from "./test-helpers";
 
-const PREVIEW_DIR = "C:\\Users\\92512\\Documents\\dev\\FolderQuickTool\\test-fixtures-preview";
+const PREVIEW_DIR = "C:\\Users\\92512\\Documents\\dev\\Valise\\test-fixtures-preview";
 const FOLDER = "test-fixtures-preview";
 
 /** 绑定预览夹具文件夹并只选中它作为搜索范围。 */

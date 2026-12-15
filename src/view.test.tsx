@@ -9,7 +9,7 @@ import {
   type TestApp,
 } from "./test-helpers";
 
-const GIT_FIXTURE = "C://Users//92512//Documents//dev//FolderQuickTool//test-fixtures-vcs//git-demo";
+const GIT_FIXTURE = "C://Users//92512//Documents//dev//Valise//test-fixtures-vcs//git-demo";
 
 async function bindAndScopeGit(app: TestApp) {
   await addPathViaMenu(app, "default", GIT_FIXTURE);

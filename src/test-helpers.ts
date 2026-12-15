@@ -6,10 +6,10 @@ import { open } from "nsh/test";
 export const DESKTOP = { width: 1280, height: 820, platform: "windows" as const };
 
 /** 仓库里的 `ext` 目录：文件够少、有 Cargo.toml，适合当搜索目标。 */
-export const EXT_DIR = "C:\\Users\\92512\\Documents\\dev\\FolderQuickTool\\ext";
+export const EXT_DIR = "C:\\Users\\92512\\Documents\\dev\\Valise\\ext";
 /** 仓库里的 `src` 目录：没有 Cargo.toml，用来验证「只搜选中的文件夹」。 */
-export const SRC_DIR = "C:\\Users\\92512\\Documents\\dev\\FolderQuickTool\\src";
-export const README_FILE = "C:\\Users\\92512\\Documents\\dev\\FolderQuickTool\\README.md";
+export const SRC_DIR = "C:\\Users\\92512\\Documents\\dev\\Valise\\src";
+export const README_FILE = "C:\\Users\\92512\\Documents\\dev\\Valise\\README.md";
 
 export type TestApp = Awaited<ReturnType<typeof open>>;
 

@@ -11,7 +11,7 @@ import { expect, test } from "nsh/test";
 
 import { addPathViaMenu, boot } from "./test-helpers";
 
-const FIXTURE = "C:\\Users\\92512\\Documents\\dev\\FolderQuickTool\\test-fixtures-repos";
+const FIXTURE = "C:\\Users\\92512\\Documents\\dev\\Valise\\test-fixtures-repos";
 
 async function openRepoPicker(app: Awaited<ReturnType<typeof boot>>) {
   await addPathViaMenu(app, "default", FIXTURE);
