@@ -5,10 +5,16 @@
  * 所以标题栏自身不写左右内边距，内容区的间距都放在里面的视图上。
  */
 
-import { View } from "nsh";
+import { Text, View } from "nsh";
 import { TitleBar } from "nsh/base";
 
-import { sidebarOpen, toggleSidebar } from "../store";
+import {
+  resetZoom,
+  sidebarOpen,
+  stepZoom,
+  toggleSidebar,
+  zoomLabel,
+} from "../store";
 import { cls } from "../ui";
 
 /** 标题栏高度（点），与 App.tsx 里 Window 的 titleBar.height 保持一致。 */
@@ -46,6 +52,40 @@ export function AppTitleBar() {
         onPress={() => toggleSidebar()}
       >
         <SidebarIcon open={sidebarOpen()} />
+      </View>
+
+      {/* 缩放控件：标题栏不参与页面缩放，始终与右上角系统窗口按钮对齐。 */}
+      <View class="ml-2 flex-row items-center gap-px rounded-md border border-border bg-background/70 p-px">
+        <View
+          testID="zoom-out"
+          role="button"
+          accessibilityLabel="缩小"
+          tooltip="缩小 (Ctrl+-)"
+          class="size-5 items-center justify-center rounded hover:bg-accent active:bg-accent/70"
+          onPress={() => stepZoom(-1)}
+        >
+          <Text class="text-[13px] leading-none text-muted-foreground">−</Text>
+        </View>
+        <View
+          testID="zoom-reset"
+          role="button"
+          accessibilityLabel="恢复缩放"
+          tooltip="恢复 100% (Ctrl+0)"
+          class="min-w-9 items-center justify-center rounded px-1 hover:bg-accent active:bg-accent/70"
+          onPress={() => resetZoom()}
+        >
+          <Text class="text-[10px] font-medium text-foreground">{zoomLabel()}</Text>
+        </View>
+        <View
+          testID="zoom-in"
+          role="button"
+          accessibilityLabel="放大"
+          tooltip="放大 (Ctrl+=)"
+          class="size-5 items-center justify-center rounded hover:bg-accent active:bg-accent/70"
+          onPress={() => stepZoom(1)}
+        >
+          <Text class="text-[13px] leading-none text-muted-foreground">+</Text>
+        </View>
       </View>
 
       <View class="flex-1" style={{ minWidth: 0 }} />

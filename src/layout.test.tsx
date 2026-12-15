@@ -93,6 +93,7 @@ test("侧栏开关与宽度写入 Storage，并在下次启动时恢复", async 
     sidebarWidth: 340,
     previewWidth: 520,
     vcsDiffWidth: 520,
+    zoom: 1,
   });
 });
 

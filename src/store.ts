@@ -31,6 +31,14 @@ import {
 } from "./results";
 import { errText, treePrefixes } from "./ui";
 import {
+  accumulateWheel,
+  clampZoom,
+  stepZoom as stepZoomValue,
+  zoomPercent,
+  DEFAULT_ZOOM,
+  type WheelAccumulator,
+} from "./zoom";
+import {
   buildChangeSections,
   buildChangeTree,
   diffStats,
@@ -178,6 +186,10 @@ export const sidebarWidth = signal(SIDEBAR_DEFAULT_WIDTH);
 export const previewWidth = signal(PREVIEW_DEFAULT_WIDTH);
 /** 变更模式右侧 diff 预览宽度（点），由变更列表与 diff 面板之间的分隔条拖动调整。 */
 export const vcsDiffWidth = signal(VCS_DIFF_DEFAULT_WIDTH);
+/** 页面缩放比例（1 = 100%），与主区域一起记入 Storage，下次启动恢复。 */
+export const zoom = signal(DEFAULT_ZOOM);
+/** 缩放展示文本（标题栏百分比按钮用）。 */
+export const zoomLabel = () => zoomPercent(zoom());
 
 let uiPrefsLoaded = false;
 
@@ -204,6 +216,7 @@ function saveUiPrefs() {
     sidebarWidth: sidebarWidth(),
     previewWidth: previewWidth(),
     vcsDiffWidth: vcsDiffWidth(),
+    zoom: zoom(),
   });
   void Storage.setItem(UI_PREFS_KEY, payload).catch(() => {});
 }
@@ -217,11 +230,13 @@ async function loadUiPrefs() {
         sidebarWidth?: unknown;
         previewWidth?: unknown;
         vcsDiffWidth?: unknown;
+        zoom?: unknown;
       };
       if (typeof saved.sidebarOpen === "boolean") sidebarOpen.set(saved.sidebarOpen);
       if (typeof saved.sidebarWidth === "number") sidebarWidth.set(clampSidebarWidth(saved.sidebarWidth));
       if (typeof saved.previewWidth === "number") previewWidth.set(clampPreviewWidth(saved.previewWidth));
       if (typeof saved.vcsDiffWidth === "number") vcsDiffWidth.set(clampVcsDiffWidth(saved.vcsDiffWidth));
+      if (typeof saved.zoom === "number") zoom.set(clampZoom(saved.zoom));
     }
   } catch {
     // 存储不可用或内容损坏时退回默认布局，不影响启动。
@@ -265,6 +280,34 @@ export function setVcsDiffWidth(width: number) {
   if (next === vcsDiffWidth()) return;
   vcsDiffWidth.set(next);
   saveUiPrefs();
+}
+
+let wheelZoom: WheelAccumulator = { rest: 0, steps: 0 };
+
+/** 设置页面缩放（夹取到最近档位后立即落盘）。 */
+export function setZoom(value: number) {
+  const next = clampZoom(value);
+  wheelZoom = { rest: 0, steps: 0 };
+  if (next === zoom()) return;
+  zoom.set(next);
+  saveUiPrefs();
+}
+
+/** 按档位调整缩放：正数放大，负数缩小。 */
+export function stepZoom(steps: number) {
+  if (!steps) return;
+  setZoom(stepZoomValue(zoom(), steps));
+}
+
+/** 恢复 100%。 */
+export function resetZoom() {
+  setZoom(DEFAULT_ZOOM);
+}
+
+/** Ctrl + 滚轮：把滚轮增量折算成档位数。非 Ctrl 的调用方不要调它。 */
+export function zoomFromWheel(deltaY: number, deltaMode: "points" | "lines") {
+  wheelZoom = accumulateWheel(wheelZoom.rest, deltaY, deltaMode);
+  if (wheelZoom.steps !== 0) stepZoom(wheelZoom.steps);
 }
 
 /** 结果列表里被选中的行 key（多选：Ctrl 加选 / Shift 连选）。 */

@@ -9,6 +9,7 @@ import { Dialogs } from "./src/components/Dialogs";
 import { SearchPane } from "./src/components/Results";
 import { SettingsPanel } from "./src/components/Settings";
 import { Sidebar } from "./src/components/Sidebar";
+import { ZoomSurface } from "./src/components/ZoomSurface";
 import {
   SIDEBAR_MAX_WIDTH,
   SIDEBAR_MIN_WIDTH,
@@ -17,6 +18,7 @@ import {
   showSettings,
   sidebarOpen,
   sidebarWidth,
+  zoom,
 } from "./src/store";
 
 // 启动时读配置、探测 fd/rg；失败信息会显示在主区域顶部。
@@ -36,30 +38,33 @@ function App() {
         {/* 自绘标题栏：侧栏开关 + 应用标识；右侧自动给系统窗口按钮让位 */}
         <AppTitleBar />
 
-        {/* 侧栏与主区域：拖动中间分隔条调整侧栏宽度；收起时侧栏面板不占空间 */}
-        <ResizablePanelGroup
-          axis="horizontal"
-          class="flex-1"
-          style={{ minHeight: 0, minWidth: 0 }}
-          handleClass="w-[2px] bg-transparent group-hover:bg-primary/40 group-active:bg-primary/70"
-          handleThumbClass="h-8 w-[3px] rounded-full bg-muted-foreground opacity-0 transition group-hover:opacity-40 group-active:opacity-90"
-          handleAccessibilityLabel="调整侧边栏宽度"
-        >
-          <ResizablePanel
-            size={sidebarWidth()}
-            minSize={SIDEBAR_MIN_WIDTH}
-            maxSize={SIDEBAR_MAX_WIDTH}
-            fixed
-            visible={sidebarOpen()}
-            onResize={({ size }) => setSidebarWidth(size)}
-            class="min-h-0"
+        {/* 侧栏与主区域：拖动中间分隔条调整侧栏宽度；收起时侧栏面板不占空间。
+            整块放进缩放外壳，Ctrl+= / Ctrl+- / Ctrl+滚轮 只缩放这里，标题栏保持原尺寸。 */}
+        <ZoomSurface>
+          <ResizablePanelGroup
+            axis="horizontal"
+            class="flex-1"
+            style={{ minHeight: 0, minWidth: 0 }}
+            handleClass="w-(--z-2) bg-transparent group-hover:bg-primary/40 group-active:bg-primary/70"
+            handleThumbClass="h-(--z-32) w-(--z-3) rounded-full bg-muted-foreground opacity-0 transition group-hover:opacity-40 group-active:opacity-90"
+            handleAccessibilityLabel="调整侧边栏宽度"
           >
-            <Sidebar />
-          </ResizablePanel>
-          <ResizablePanel class="min-h-0">
-            <SearchPane />
-          </ResizablePanel>
-        </ResizablePanelGroup>
+            <ResizablePanel
+              size={sidebarWidth() * zoom()}
+              minSize={SIDEBAR_MIN_WIDTH * zoom()}
+              maxSize={SIDEBAR_MAX_WIDTH * zoom()}
+              fixed
+              visible={sidebarOpen()}
+              onResize={({ size }) => setSidebarWidth(size / zoom())}
+              class="min-h-0"
+            >
+              <Sidebar />
+            </ResizablePanel>
+            <ResizablePanel class="min-h-0">
+              <SearchPane />
+            </ResizablePanel>
+          </ResizablePanelGroup>
+        </ZoomSurface>
 
         <Dialogs />
         {showSettings() ? <SettingsPanel /> : null}

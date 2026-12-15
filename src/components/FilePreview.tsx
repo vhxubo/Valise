@@ -15,6 +15,7 @@ import {
   previewTarget,
   query,
   reveal,
+  zoom,
 } from "../store";
 import { cls, formatBytes } from "../ui";
 import { formatTimestamp } from "../vcs";
@@ -31,7 +32,7 @@ function ActionButton(props: {
     <View
       testID={props.testID}
       class={cls(
-        "shrink-0 rounded px-1.5 py-px active:opacity-80",
+        "shrink-0 rounded-(--z-4) px-(--z-6) py-px active:opacity-80",
         props.primary
           ? "bg-primary hover:bg-primary/90"
           : "border border-border bg-background hover:bg-accent active:bg-accent/70",
@@ -40,7 +41,7 @@ function ActionButton(props: {
     >
       <Text
         class={cls(
-          "text-[10px]",
+          "text-(length:--z-10)",
           props.primary ? "font-medium text-primary-foreground" : "text-muted-foreground",
         )}
       >
@@ -55,13 +56,13 @@ function Pill(props: { text: string; tone?: "primary" | "muted" }) {
   return (
     <View
       class={cls(
-        "shrink-0 rounded-full px-1.5 py-px",
+        "shrink-0 rounded-full px-(--z-6) py-px",
         props.tone === "primary" ? "bg-primary/10" : "bg-muted",
       )}
     >
       <Text
         class={cls(
-          "text-[10px]",
+          "text-(length:--z-10)",
           props.tone === "primary" ? "font-medium text-primary" : "text-muted-foreground",
         )}
       >
@@ -74,12 +75,12 @@ function Pill(props: { text: string; tone?: "primary" | "muted" }) {
 /** 无法以文本 / 图片展示时的占位说明。 */
 function Placeholder(props: { glyph: string; title: string; hint: string; testID?: string }) {
   return (
-    <View testID={props.testID} class="flex-1 items-center justify-center gap-1.5 p-4">
-      <View class="size-9 items-center justify-center rounded-xl border border-border bg-muted/50">
-        <Text class="font-mono text-[13px] text-muted-foreground">{props.glyph}</Text>
+    <View testID={props.testID} class="flex-1 items-center justify-center gap-(--z-6) p-(--z-16)">
+      <View class="size-(--z-36) items-center justify-center rounded-(--z-12) border border-border bg-muted/50">
+        <Text class="font-mono text-(length:--z-13) text-muted-foreground">{props.glyph}</Text>
       </View>
-      <Text class="text-[12px] font-medium text-foreground">{props.title}</Text>
-      <Text class="max-w-[320px] text-center text-[10px] leading-relaxed text-muted-foreground">
+      <Text class="text-(length:--z-12) font-medium text-foreground">{props.title}</Text>
+      <Text class="max-w-(--z-320) text-center text-(length:--z-10) leading-relaxed text-muted-foreground">
         {props.hint}
       </Text>
     </View>
@@ -167,15 +168,15 @@ function PreviewBody(props: {
             activeLine={false}
             indentGuides={false}
             scrollBeyondLastLine={false}
-            fontSize={12}
-            lineHeight={19}
+            fontSize={12 * zoom()}
+            lineHeight={19 * zoom()}
             decorations={lineDecorations()}
             search={searchQuery() ? { query: searchQuery() } : null}
             classes={{ gutter: "bg-muted/30" }}
           />
           {p()!.truncated ? (
-            <View class="border-t border-warning/30 bg-warning/10 px-3 py-1">
-              <Text testID="preview-truncated" class="text-[10px] text-warning">
+            <View class="border-t border-warning/30 bg-warning/10 px-(--z-12) py-(--z-4)">
+              <Text testID="preview-truncated" class="text-(length:--z-10) text-warning">
                 {p()!.message || "内容较长，仅显示开头部分"}
               </Text>
             </View>
@@ -183,7 +184,7 @@ function PreviewBody(props: {
         </View>
       ) : p()!.kind === "image" ? (
         p()!.dataUrl && props.imageError()?.path !== p()!.path ? (
-          <View class="flex-1 bg-muted/20 p-2" style={{ minHeight: 0, minWidth: 0 }}>
+          <View class="flex-1 bg-muted/20 p-(--z-8)" style={{ minHeight: 0, minWidth: 0 }}>
             <Image
               testID="preview-image"
               src={p()!.dataUrl}
@@ -245,35 +246,35 @@ export function FilePreviewPane() {
   return (
     <View testID="preview-pane" class="flex-1 bg-card" style={{ flex: 1, minHeight: 0, minWidth: 0 }}>
       {/* 文件头 */}
-      <View class="gap-1 border-b border-border bg-card px-2 py-1.5" style={{ minWidth: 0 }}>
-        <View class="flex-row items-center gap-1" style={{ minWidth: 0 }}>
-          <View class="h-5 w-5 shrink-0 items-center justify-center rounded border border-border bg-muted/60">
+      <View class="gap-(--z-4) border-b border-border bg-card px-(--z-8) py-(--z-6)" style={{ minWidth: 0 }}>
+        <View class="flex-row items-center gap-(--z-4)" style={{ minWidth: 0 }}>
+          <View class="h-(--z-20) w-(--z-20) shrink-0 items-center justify-center rounded-(--z-4) border border-border bg-muted/60">
             <FileIcon name={() => p()?.name || t()?.name || ""} size={14} />
           </View>
           <View class="flex-1" style={{ minWidth: 0 }}>
-            <Text testID="preview-name" class="text-[12px] font-semibold text-foreground truncate">
+            <Text testID="preview-name" class="text-(length:--z-12) font-semibold text-foreground truncate">
               {p()?.name || t()?.name || ""}
             </Text>
           </View>
           <View
             testID="preview-close"
             tooltip="关闭预览"
-            class="size-5 shrink-0 items-center justify-center rounded hover:bg-accent active:bg-accent/70"
+            class="size-(--z-20) shrink-0 items-center justify-center rounded-(--z-4) hover:bg-accent active:bg-accent/70"
             onPress={() => closePreview()}
           >
-            <Text class="text-[12px] text-muted-foreground">×</Text>
+            <Text class="text-(length:--z-12) text-muted-foreground">×</Text>
           </View>
         </View>
 
         <Text
           testID="preview-path"
           tooltip={t()?.path ?? ""}
-          class="text-[10px] text-muted-foreground truncate"
+          class="text-(length:--z-10) text-muted-foreground truncate"
         >
           {t()?.path ?? ""}
         </Text>
 
-        <View class="flex-row items-center gap-1" style={{ minWidth: 0 }}>
+        <View class="flex-row items-center gap-(--z-4)" style={{ minWidth: 0 }}>
           <Pill
             text={kindLabel(p())}
             tone={p()?.kind === "text" ? "primary" : "muted"}
@@ -282,7 +283,7 @@ export function FilePreviewPane() {
           {p() && p()!.kind === "text" ? <Pill text={`${p()!.lines} 行`} /> : null}
           {dimsText() ? <Pill text={dimsText()} /> : null}
           {p() && p()!.size > 0 ? <Pill text={formatBytes(p()!.size)} /> : null}
-          <Text class="flex-1 text-[10px] text-muted-foreground truncate">
+          <Text class="flex-1 text-(length:--z-10) text-muted-foreground truncate">
             {p()?.modified ? formatTimestamp(p()!.modified) : ""}
           </Text>
           <ActionButton

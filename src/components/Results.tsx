@@ -48,6 +48,7 @@ import {
   selectedKeys,
   setPreviewWidth,
   setVcsLimit,
+  zoom,
   showSettings,
   switchGroupMode,
   switchMode,
@@ -71,9 +72,9 @@ import { FilePreviewPane } from "./FilePreview";
 import { TreeGuides } from "./Tree";
 import { VcsView } from "./VcsPane";
 
-const POPUP = "min-w-52 rounded-lg border border-border bg-popover p-1 shadow-xl";
+const POPUP = "min-w-(--z-208) rounded-(--z-8) border border-border bg-popover p-(--z-4) shadow-xl";
 const ITEM =
-  "rounded-md px-2.5 py-1 text-[12px] text-popover-foreground hover:bg-accent focus:bg-accent active:bg-accent/70";
+  "rounded-(--z-6) px-(--z-10) py-(--z-4) text-(length:--z-12) text-popover-foreground hover:bg-accent focus:bg-accent active:bg-accent/70";
 
 /** 分段控件的一段：选中态用卡片色浮在轨道上，比整块主色更轻。 */
 function Seg(props: { active: boolean; label: string; onPress: () => void; testID?: string }) {
@@ -81,14 +82,14 @@ function Seg(props: { active: boolean; label: string; onPress: () => void; testI
     <View
       testID={props.testID}
       class={cls(
-        "rounded px-1.5 py-0.5",
+        "rounded-(--z-4) px-(--z-6) py-(--z-2)",
         props.active ? "bg-card shadow-sm" : "hover:bg-accent/70",
       )}
       onPress={props.onPress}
     >
       <Text
         class={cls(
-          "text-[11px]",
+          "text-(length:--z-11)",
           props.active ? "font-medium text-foreground" : "text-muted-foreground",
         )}
       >
@@ -102,10 +103,10 @@ function Seg(props: { active: boolean; label: string; onPress: () => void; testI
 function GhostButton(props: { label: string; onPress: () => void }) {
   return (
     <View
-      class="rounded px-1.5 py-0.5 hover:bg-accent active:bg-accent/70"
+      class="rounded-(--z-4) px-(--z-6) py-(--z-2) hover:bg-accent active:bg-accent/70"
       onPress={props.onPress}
     >
-      <Text class="text-[10px] text-muted-foreground">{props.label}</Text>
+      <Text class="text-(length:--z-10) text-muted-foreground">{props.label}</Text>
     </View>
   );
 }
@@ -144,8 +145,8 @@ function ResultRow(props: { row: () => Row; guides?: number }) {
             testID={`result-${r().name}`}
             tooltip={r().path}
             class={cls(
-              "flex-1 flex-row items-start gap-2 rounded-md border px-1.5 py-1",
-              props.guides ? "px-1" : "px-1.5",
+              "flex-1 flex-row items-start gap-(--z-8) rounded-(--z-6) border px-(--z-6) py-(--z-4)",
+              props.guides ? "px-(--z-4)" : "px-(--z-6)",
               isSelected()
                 ? "border-primary/40 bg-primary/10"
                 : "border-transparent hover:bg-accent/60 active:bg-accent/80",
@@ -166,32 +167,32 @@ function ResultRow(props: { row: () => Row; guides?: number }) {
               }
             }}
           >
-            <View class="mt-0.5 h-6 w-6 shrink-0 items-center justify-center rounded-md border border-border bg-muted/60">
+            <View class="mt-(--z-2) h-(--z-24) w-(--z-24) shrink-0 items-center justify-center rounded-(--z-6) border border-border bg-muted/60">
               <FileIcon name={() => r().name} size={16} />
             </View>
-            <View class="flex-1 gap-0.5" style={{ minWidth: 0 }}>
-              <View class="flex-row items-center gap-1" style={{ minWidth: 0 }}>
+            <View class="flex-1 gap-(--z-2)" style={{ minWidth: 0 }}>
+              <View class="flex-row items-center gap-(--z-4)" style={{ minWidth: 0 }}>
                 <View class="flex-1" style={{ minWidth: 0 }}>
-                  <Text class="text-[12px] font-medium text-foreground truncate">{r().name}</Text>
+                  <Text class="text-(length:--z-12) font-medium text-foreground truncate">{r().name}</Text>
                 </View>
                 {r().line > 0 ? (
-                  <View class="shrink-0 rounded bg-primary/10 px-1 py-px">
-                    <Text class="font-mono text-[9px] font-medium text-primary">:{r().line}</Text>
+                  <View class="shrink-0 rounded-(--z-4) bg-primary/10 px-(--z-4) py-px">
+                    <Text class="font-mono text-(length:--z-9) font-medium text-primary">:{r().line}</Text>
                   </View>
                 ) : null}
               </View>
               {r().kind === "text" ? (
-                <View class="rounded bg-muted/70 px-1.5 py-px">
-                  <Text class="font-mono text-[10px] text-foreground/80 truncate">{r().text}</Text>
+                <View class="rounded-(--z-4) bg-muted/70 px-(--z-6) py-px">
+                  <Text class="font-mono text-(length:--z-10) text-foreground/80 truncate">{r().text}</Text>
                 </View>
               ) : null}
-              <View class="flex-row items-center gap-1.5" style={{ minWidth: 0 }}>
-                <Text class="flex-1 text-[10px] text-muted-foreground truncate">
+              <View class="flex-row items-center gap-(--z-6)" style={{ minWidth: 0 }}>
+                <Text class="flex-1 text-(length:--z-10) text-muted-foreground truncate">
                   {r().groupName} / {r().rootName}
                   {relDir() ? ` / ${relDir()}` : ""}
                 </Text>
                 {r().size > 0 ? (
-                  <Text class="shrink-0 text-[10px] text-muted-foreground">{formatBytes(r().size)}</Text>
+                  <Text class="shrink-0 text-(length:--z-10) text-muted-foreground">{formatBytes(r().size)}</Text>
                 ) : null}
               </View>
             </View>
@@ -200,21 +201,21 @@ function ResultRow(props: { row: () => Row; guides?: number }) {
       }
     >
       <MenuItem class={ITEM} onSelect={() => openRow(r())}>
-        <Text class="text-[12px]">
+        <Text class="text-(length:--z-12)">
           {multiOpen() ? `打开选中的 ${selectedFileCount()} 个文件` : "打开"}
         </Text>
       </MenuItem>
       <MenuItem class={ITEM} onSelect={() => openInPowerShell(r().path)}>
-        <Text class="text-[12px]">PowerShell 打开</Text>
+        <Text class="text-(length:--z-12)">PowerShell 打开</Text>
       </MenuItem>
       <MenuItem class={ITEM} onSelect={() => openElevated(r().path)}>
-        <Text class="text-[12px]">管理员打开（白名单校验）</Text>
+        <Text class="text-(length:--z-12)">管理员打开（白名单校验）</Text>
       </MenuItem>
       <MenuItem class={ITEM} onSelect={() => reveal(r().path)}>
-        <Text class="text-[12px]">打开所在目录</Text>
+        <Text class="text-(length:--z-12)">打开所在目录</Text>
       </MenuItem>
       <MenuItem class={ITEM} onSelect={() => copyPath(r().path)}>
-        <Text class="text-[12px]">复制路径</Text>
+        <Text class="text-(length:--z-12)">复制路径</Text>
       </MenuItem>
       <Each of={customMenus()}>
         {(m) => (
@@ -224,7 +225,7 @@ function ResultRow(props: { row: () => Row; guides?: number }) {
               runCustomMenu(m().id, "file", r().path, r().groupName, r().rootName, r().line)
             }
           >
-            <Text class="text-[12px]">{m().label}</Text>
+            <Text class="text-(length:--z-12)">{m().label}</Text>
           </MenuItem>
         )}
       </Each>
@@ -236,9 +237,9 @@ function ResultRow(props: { row: () => Row; guides?: number }) {
 function SectionView(props: { sectionKey: string; title: string; subtitle: string; count: number; children: any }) {
   const isCollapsed = () => !!collapsed()[props.sectionKey];
   return (
-    <View class="mb-1">
+    <View class="mb-(--z-4)">
       <View
-        class="flex-row items-center gap-1.5 rounded-md px-1.5 py-1 hover:bg-accent/60"
+        class="flex-row items-center gap-(--z-6) rounded-(--z-6) px-(--z-6) py-(--z-4) hover:bg-accent/60"
         onPress={() => {
           const cur = { ...collapsed() };
           if (cur[props.sectionKey]) delete cur[props.sectionKey];
@@ -246,19 +247,19 @@ function SectionView(props: { sectionKey: string; title: string; subtitle: strin
           collapsed.set(cur);
         }}
       >
-        <Text class="w-2.5 text-[10px] text-muted-foreground">{isCollapsed() ? "▸" : "▾"}</Text>
-        <Text class="shrink-0 text-[11px] font-semibold text-foreground">{props.title}</Text>
+        <Text class="w-(--z-10) text-(length:--z-10) text-muted-foreground">{isCollapsed() ? "▸" : "▾"}</Text>
+        <Text class="shrink-0 text-(length:--z-11) font-semibold text-foreground">{props.title}</Text>
         {props.subtitle ? (
-          <View class="rounded-full bg-muted px-1.5 py-px" style={{ minWidth: 0 }}>
-            <Text class="text-[9px] text-muted-foreground truncate">{props.subtitle}</Text>
+          <View class="rounded-full bg-muted px-(--z-6) py-px" style={{ minWidth: 0 }}>
+            <Text class="text-(length:--z-9) text-muted-foreground truncate">{props.subtitle}</Text>
           </View>
         ) : null}
         <View class="flex-1" />
-        <View class="rounded-full bg-primary/10 px-1.5 py-px">
-          <Text class="text-[9px] font-medium text-primary">{props.count}</Text>
+        <View class="rounded-full bg-primary/10 px-(--z-6) py-px">
+          <Text class="text-(length:--z-9) font-medium text-primary">{props.count}</Text>
         </View>
       </View>
-      {isCollapsed() ? null : <View class="gap-0 pl-0.5 pr-0.5">{props.children}</View>}
+      {isCollapsed() ? null : <View class="gap-0 pl-(--z-2) pr-(--z-2)">{props.children}</View>}
     </View>
   );
 }
@@ -267,8 +268,8 @@ function SectionView(props: { sectionKey: string; title: string; subtitle: strin
 function ViewSeg() {
   return (
     <>
-      <Text class="text-[10px] text-muted-foreground">展示</Text>
-      <View class="flex-row items-center gap-0.5 rounded-md bg-muted p-0.5">
+      <Text class="text-(length:--z-10) text-muted-foreground">展示</Text>
+      <View class="flex-row items-center gap-(--z-2) rounded-(--z-6) bg-muted p-(--z-2)">
         <Seg
           testID="view-tree"
           active={viewMode() === "tree"}
@@ -296,13 +297,13 @@ function TreeDirRow(props: { node: () => SearchTreeRow }) {
       <View
         testID={`tree-node-${n().label}`}
         class={cls(
-          "flex-1 flex-row items-center gap-1.5 rounded-md px-1",
-          isRoot() ? "py-1 hover:bg-accent/60" : "py-0.5 hover:bg-accent/50",
+          "flex-1 flex-row items-center gap-(--z-6) rounded-(--z-6) px-(--z-4)",
+          isRoot() ? "py-(--z-4) hover:bg-accent/60" : "py-(--z-2) hover:bg-accent/50",
         )}
         style={{ minWidth: 0 }}
         onPress={() => toggleTreeCollapsed(n().key)}
       >
-        <Text class="w-2.5 shrink-0 text-[10px] text-muted-foreground">
+        <Text class="w-(--z-10) shrink-0 text-(length:--z-10) text-muted-foreground">
           {n().expanded ? "▾" : "▸"}
         </Text>
         <FolderIcon kind={isRoot() ? "root" : "dir"} expanded={() => n().expanded} size={14} />
@@ -310,20 +311,20 @@ function TreeDirRow(props: { node: () => SearchTreeRow }) {
           class={cls(
             "shrink-0 truncate",
             isRoot()
-              ? "text-[11px] font-semibold text-foreground"
-              : "text-[11px] font-medium text-foreground",
+              ? "text-(length:--z-11) font-semibold text-foreground"
+              : "text-(length:--z-11) font-medium text-foreground",
           )}
         >
           {n().label}
         </Text>
         {n().subtitle ? (
-          <View class="rounded-full bg-muted px-1.5 py-px" style={{ minWidth: 0 }}>
-            <Text class="text-[9px] text-muted-foreground truncate">{n().subtitle}</Text>
+          <View class="rounded-full bg-muted px-(--z-6) py-px" style={{ minWidth: 0 }}>
+            <Text class="text-(length:--z-9) text-muted-foreground truncate">{n().subtitle}</Text>
           </View>
         ) : null}
         <View class="flex-1" />
-        <View class="rounded-full bg-primary/10 px-1.5 py-px">
-          <Text class="text-[9px] font-medium text-primary">{n().count}</Text>
+        <View class="rounded-full bg-primary/10 px-(--z-6) py-px">
+          <Text class="text-(length:--z-9) font-medium text-primary">{n().count}</Text>
         </View>
       </View>
     </View>
@@ -348,13 +349,13 @@ function SearchTreeItem(props: { node: () => SearchTreeRow }) {
 function ExampleChip(props: { text: string }) {
   return (
     <View
-      class="rounded-full border border-border bg-card px-2 py-0.5 hover:border-primary/40 hover:bg-primary/5 active:bg-primary/10"
+      class="rounded-full border border-border bg-card px-(--z-8) py-(--z-2) hover:border-primary/40 hover:bg-primary/5 active:bg-primary/10"
       onPress={() => {
         query.set(props.text);
         runSearch();
       }}
     >
-      <Text class="font-mono text-[10px] text-muted-foreground">{props.text}</Text>
+      <Text class="font-mono text-(length:--z-10) text-muted-foreground">{props.text}</Text>
     </View>
   );
 }
@@ -365,23 +366,23 @@ function ExampleChip(props: { text: string }) {
  */
 function EmptyState() {
   return (
-    <View class="flex-1 items-center justify-center gap-2.5 p-4">
-      <View class="size-10 items-center justify-center rounded-xl border border-border bg-muted/50">
-        <Text class="text-[16px] text-muted-foreground">⌕</Text>
+    <View class="flex-1 items-center justify-center gap-(--z-10) p-(--z-16)">
+      <View class="size-(--z-40) items-center justify-center rounded-(--z-12) border border-border bg-muted/50">
+        <Text class="text-(length:--z-16) text-muted-foreground">⌕</Text>
       </View>
-      <View class="items-center gap-1">
-        <Text class="text-[12px] font-semibold text-foreground">
+      <View class="items-center gap-(--z-4)">
+        <Text class="text-(length:--z-12) font-semibold text-foreground">
           {folderTotal() === 0 ? "先绑定几个常用文件夹" : "输入关键词开始搜索"}
         </Text>
-        <Text class="max-w-[420px] text-center text-[11px] leading-relaxed text-muted-foreground">
+        <Text class="max-w-(--z-420) text-center text-(length:--z-11) leading-relaxed text-muted-foreground">
           {folderTotal() === 0
             ? "从资源管理器把文件夹拖到左侧的分组卡片上，或拖到底部绑定区；也可以右键分组「手动添加路径」。"
             : "文件名模式走 fd：支持子串（report）和通配符（*app*、*.ps1）；文本模式走 rg：在生效分组的固定文件夹里搜内容行。"}
         </Text>
       </View>
       {folderTotal() > 0 ? (
-        <View class="flex-row items-center gap-1.5">
-          <Text class="text-[10px] text-muted-foreground">试试</Text>
+        <View class="flex-row items-center gap-(--z-6)">
+          <Text class="text-(length:--z-10) text-muted-foreground">试试</Text>
           <ExampleChip text="*.ps1" />
           <ExampleChip text="*app*" />
           <ExampleChip text="report" />
@@ -405,17 +406,17 @@ export function SearchPane() {
   return (
     <View testID="search-pane" class="bg-background" style={{ flex: 1, minWidth: 0, minHeight: 0 }}>
       {/* 搜索栏 */}
-      <View class="gap-1.5 border-b border-border bg-card px-2 py-1.5">
+      <View class="gap-(--z-6) border-b border-border bg-card px-(--z-8) py-(--z-6)">
         {/* 输入框吃掉剩余宽度；minWidth: 0 让它能被压缩，不会把「搜索」按钮挤出可视区 */}
-        <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
-          <View class="flex-row items-center gap-0.5 rounded-md bg-muted p-0.5">
+        <View style={{ flexDirection: "row", alignItems: "center", gap: 6 * zoom() }}>
+          <View class="flex-row items-center gap-(--z-2) rounded-(--z-6) bg-muted p-(--z-2)">
             <Seg active={mode() === "vcs"} label="变更" onPress={() => switchMode("vcs")} />
             <Seg active={mode() === "files"} label="文件名" onPress={() => switchMode("files")} />
             <Seg active={mode() === "text"} label="文本" onPress={() => switchMode("text")} />
           </View>
           <Input
             testID="search-input"
-            class="h-7 rounded-md border border-input bg-background px-2 text-[12px] text-foreground"
+            class="h-(--z-28) rounded-(--z-6) border border-input bg-background px-(--z-8) text-(length:--z-12) text-foreground"
             style={{ flex: 1, minWidth: 0 }}
             value={q()}
             placeholder={
@@ -430,10 +431,10 @@ export function SearchPane() {
           />
           <Button
             testID="search-button"
-            class="h-7 items-center justify-center rounded-md bg-primary px-3 hover:bg-primary/90 active:bg-primary/80"
+            class="h-(--z-28) items-center justify-center rounded-(--z-6) bg-primary px-(--z-12) hover:bg-primary/90 active:bg-primary/80"
             onPress={() => runSearch()}
           >
-            <Text class="text-[12px] font-medium text-primary-foreground">
+            <Text class="text-(length:--z-12) font-medium text-primary-foreground">
               {mode() === "vcs"
                 ? vcsLoading()
                   ? "读取中…"
@@ -446,26 +447,26 @@ export function SearchPane() {
         </View>
 
         {mode() === "vcs" ? (
-          <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 6 }}>
-            <View class="flex-row items-center gap-1.5" style={{ minWidth: 0 }}>
-              <View class="flex-row items-center gap-0.5 rounded-md bg-muted p-0.5">
+          <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 6 * zoom() }}>
+            <View class="flex-row items-center gap-(--z-6)" style={{ minWidth: 0 }}>
+              <View class="flex-row items-center gap-(--z-2) rounded-(--z-6) bg-muted p-(--z-2)">
                 <Seg active={vcsTab() === "worktree"} label="工作区" onPress={() => switchVcsTab("worktree")} />
                 <Seg active={vcsTab() === "history"} label="历史" onPress={() => switchVcsTab("history")} />
               </View>
-              <View class="rounded border border-border bg-background px-1.5 py-0.5" style={{ minWidth: 0 }}>
-                <Text class="text-[10px] text-muted-foreground truncate">范围：{scopeLabel()}</Text>
+              <View class="rounded-(--z-4) border border-border bg-background px-(--z-6) py-(--z-2)" style={{ minWidth: 0 }}>
+                <Text class="text-(length:--z-10) text-muted-foreground truncate">范围：{scopeLabel()}</Text>
               </View>
-              <View class="rounded border border-border bg-background px-1.5 py-0.5">
-                <Text class="text-[10px] text-muted-foreground">{modeHint()}</Text>
+              <View class="rounded-(--z-4) border border-border bg-background px-(--z-6) py-(--z-2)">
+                <Text class="text-(length:--z-10) text-muted-foreground">{modeHint()}</Text>
               </View>
             </View>
-            <View class="flex-row items-center gap-1.5">
+            <View class="flex-row items-center gap-(--z-6)">
               <ViewSeg />
-              <View class="h-3 w-px bg-border" />
+              <View class="h-(--z-12) w-px bg-border" />
               {vcsTab() === "history" ? (
                 <>
-                  <Text class="text-[10px] text-muted-foreground">最近</Text>
-                  <View class="flex-row items-center gap-0.5 rounded-md bg-muted p-0.5">
+                  <Text class="text-(length:--z-10) text-muted-foreground">最近</Text>
+                  <View class="flex-row items-center gap-(--z-2) rounded-(--z-6) bg-muted p-(--z-2)">
                     <Seg
                       active={vcsHistoryLimit() === 10}
                       label="10 次"
@@ -482,7 +483,7 @@ export function SearchPane() {
                       onPress={() => setVcsLimit(100)}
                     />
                   </View>
-                  <View class="h-3 w-px bg-border" />
+                  <View class="h-(--z-12) w-px bg-border" />
                   <GhostButton
                     label="全展开"
                     onPress={() => {
@@ -507,25 +508,25 @@ export function SearchPane() {
             </View>
           </View>
         ) : (
-          <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 6 }}>
-            <View class="flex-row items-center gap-1.5" style={{ minWidth: 0 }}>
-              <View class="rounded border border-border bg-background px-1.5 py-0.5">
-                <Text class="text-[10px] text-muted-foreground">{modeHint()}</Text>
+          <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 6 * zoom() }}>
+            <View class="flex-row items-center gap-(--z-6)" style={{ minWidth: 0 }}>
+              <View class="rounded-(--z-4) border border-border bg-background px-(--z-6) py-(--z-2)">
+                <Text class="text-(length:--z-10) text-muted-foreground">{modeHint()}</Text>
               </View>
-              <View class="rounded border border-border bg-background px-1.5 py-0.5" style={{ minWidth: 0 }}>
-                <Text class="text-[10px] text-muted-foreground truncate">范围：{scopeLabel()}</Text>
+              <View class="rounded-(--z-4) border border-border bg-background px-(--z-6) py-(--z-2)" style={{ minWidth: 0 }}>
+                <Text class="text-(length:--z-10) text-muted-foreground truncate">范围：{scopeLabel()}</Text>
               </View>
             </View>
-            <View class="flex-row items-center gap-1.5">
+            <View class="flex-row items-center gap-(--z-6)">
               <ViewSeg />
-              <View class="h-3 w-px bg-border" />
-              <Text class="text-[10px] text-muted-foreground">分组方式</Text>
-              <View class="flex-row items-center gap-0.5 rounded-md bg-muted p-0.5">
+              <View class="h-(--z-12) w-px bg-border" />
+              <Text class="text-(length:--z-10) text-muted-foreground">分组方式</Text>
+              <View class="flex-row items-center gap-(--z-2) rounded-(--z-6) bg-muted p-(--z-2)">
                 <Seg active={groupMode() === "root"} label="文件夹" onPress={() => switchGroupMode("root")} />
                 <Seg active={groupMode() === "ext"} label="后缀" onPress={() => switchGroupMode("ext")} />
                 <Seg active={groupMode() === "file"} label="文件" onPress={() => switchGroupMode("file")} />
               </View>
-              <View class="h-3 w-px bg-border" />
+              <View class="h-(--z-12) w-px bg-border" />
               <GhostButton
                 label="全展开"
                 onPress={() => {
@@ -547,13 +548,13 @@ export function SearchPane() {
 
       {/* 工具缺失提示（仅文件名 / 文本模式） */}
       {mode() !== "vcs" && errorText() ? (
-        <View class="flex-row items-center gap-1.5 border-b border-destructive/30 bg-destructive/10 px-2 py-1">
-          <View class="size-3.5 shrink-0 items-center justify-center rounded-full bg-destructive/15">
-            <Text class="text-[9px] font-bold text-destructive">!</Text>
+        <View class="flex-row items-center gap-(--z-6) border-b border-destructive/30 bg-destructive/10 px-(--z-8) py-(--z-4)">
+          <View class="size-(--z-14) shrink-0 items-center justify-center rounded-full bg-destructive/15">
+            <Text class="text-(length:--z-9) font-bold text-destructive">!</Text>
           </View>
-          <Text class="flex-1 text-[11px] text-destructive">{errorText()}</Text>
-          <View class="shrink-0 rounded border border-destructive/30 px-1.5 py-px hover:bg-destructive/15" onPress={() => showSettings.set(true)}>
-            <Text class="text-[10px] font-medium text-destructive">去设置</Text>
+          <Text class="flex-1 text-(length:--z-11) text-destructive">{errorText()}</Text>
+          <View class="shrink-0 rounded-(--z-4) border border-destructive/30 px-(--z-6) py-px hover:bg-destructive/15" onPress={() => showSettings.set(true)}>
+            <Text class="text-(length:--z-10) font-medium text-destructive">去设置</Text>
           </View>
         </View>
       ) : null}
@@ -562,11 +563,11 @@ export function SearchPane() {
       {mode() === "vcs" ? (
         <View class="flex-1" style={{ minHeight: 0, minWidth: 0 }}>
           {errorText() ? (
-            <View class="flex-row items-center gap-1.5 border-b border-destructive/30 bg-destructive/10 px-2 py-1">
-              <View class="size-3.5 shrink-0 items-center justify-center rounded-full bg-destructive/15">
-                <Text class="text-[9px] font-bold text-destructive">!</Text>
+            <View class="flex-row items-center gap-(--z-6) border-b border-destructive/30 bg-destructive/10 px-(--z-8) py-(--z-4)">
+              <View class="size-(--z-14) shrink-0 items-center justify-center rounded-full bg-destructive/15">
+                <Text class="text-(length:--z-9) font-bold text-destructive">!</Text>
               </View>
-              <Text class="flex-1 text-[11px] text-destructive">{errorText()}</Text>
+              <Text class="flex-1 text-(length:--z-11) text-destructive">{errorText()}</Text>
             </View>
           ) : null}
           <VcsView />
@@ -576,35 +577,35 @@ export function SearchPane() {
       {/* 结果元信息 */}
       {mode() !== "vcs" ? (
       <View class="flex-1" style={{ minHeight: 0, minWidth: 0 }}>
-      <View class="flex-row items-center gap-1.5 border-b border-border bg-card/60 px-2 py-1">
-        <Text class="text-[11px] font-medium text-foreground">{rows().length} 条结果</Text>
+      <View class="flex-row items-center gap-(--z-6) border-b border-border bg-card/60 px-(--z-8) py-(--z-4)">
+        <Text class="text-(length:--z-11) font-medium text-foreground">{rows().length} 条结果</Text>
         {rows().length > 0 ? (
-          <Text class="text-[10px] text-muted-foreground">· {formatElapsed(elapsed())}</Text>
+          <Text class="text-(length:--z-10) text-muted-foreground">· {formatElapsed(elapsed())}</Text>
         ) : null}
         {selectedKeys().length > 0 ? (
-          <View class="rounded-full bg-primary/10 px-1.5 py-px">
-            <Text class="text-[9px] font-medium text-primary">已选 {selectedKeys().length} 项</Text>
+          <View class="rounded-full bg-primary/10 px-(--z-6) py-px">
+            <Text class="text-(length:--z-9) font-medium text-primary">已选 {selectedKeys().length} 项</Text>
           </View>
         ) : null}
         {truncated() ? (
-          <View class="rounded-full bg-warning/15 px-1.5 py-px">
-            <Text class="text-[9px] font-medium text-warning">已截断（达结果上限，可缩小范围或调高上限）</Text>
+          <View class="rounded-full bg-warning/15 px-(--z-6) py-px">
+            <Text class="text-(length:--z-9) font-medium text-warning">已截断（达结果上限，可缩小范围或调高上限）</Text>
           </View>
         ) : null}
         {warnings().length > 0 ? (
-          <Text class="max-w-[220px] text-[10px] text-muted-foreground truncate">
+          <Text class="max-w-(--z-220) text-(length:--z-10) text-muted-foreground truncate">
             {warnings()[0]}
           </Text>
         ) : null}
         <View class="flex-1" />
         {selectedFileCount() > 1 ? (
-          <View class="flex-row items-center gap-1">
+          <View class="flex-row items-center gap-(--z-4)">
             <View
               testID="open-selected"
-              class="rounded bg-primary px-1.5 py-0.5 hover:bg-primary/90 active:bg-primary/80"
+              class="rounded-(--z-4) bg-primary px-(--z-6) py-(--z-2) hover:bg-primary/90 active:bg-primary/80"
               onPress={() => openSelectedRows()}
             >
-              <Text class="text-[10px] font-medium text-primary-foreground">
+              <Text class="text-(length:--z-10) font-medium text-primary-foreground">
                 {(config()?.settings.openWith ?? "").trim().toLowerCase() === "winc"
                   ? "打开到 winc"
                   : "打开选中项"}
@@ -613,16 +614,16 @@ export function SearchPane() {
             </View>
             <View
               testID="clear-selected"
-              class="rounded border border-border bg-background px-1.5 py-0.5 hover:bg-accent active:bg-accent/70"
+              class="rounded-(--z-4) border border-border bg-background px-(--z-6) py-(--z-2) hover:bg-accent active:bg-accent/70"
               onPress={() => clearRowSelection()}
             >
-              <Text class="text-[10px] text-muted-foreground">清空选择</Text>
+              <Text class="text-(length:--z-10) text-muted-foreground">清空选择</Text>
             </View>
           </View>
         ) : null}
         <Text
           tooltip={lastCommand()}
-          class="max-w-[240px] font-mono text-[9px] text-muted-foreground/80 truncate"
+          class="max-w-(--z-240) font-mono text-(length:--z-9) text-muted-foreground/80 truncate"
         >
           {shortPath(lastCommand(), 60)}
         </Text>
@@ -633,21 +634,21 @@ export function SearchPane() {
         axis="horizontal"
         class="flex-1"
         style={{ minHeight: 0, minWidth: 0 }}
-        handleClass="w-[2px] bg-transparent group-hover:bg-primary/40 group-active:bg-primary/70"
-        handleThumbClass="h-8 w-[3px] rounded-full bg-muted-foreground opacity-0 transition group-hover:opacity-40 group-active:opacity-90"
+        handleClass="w-(--z-2) bg-transparent group-hover:bg-primary/40 group-active:bg-primary/70"
+        handleThumbClass="h-(--z-32) w-(--z-3) rounded-full bg-muted-foreground opacity-0 transition group-hover:opacity-40 group-active:opacity-90"
         handleAccessibilityLabel="调整预览宽度"
       >
-        <ResizablePanel minSize={120} class="min-h-0">
+        <ResizablePanel minSize={120 * zoom()} class="min-h-0">
           {rows().length === 0 ? (
             <EmptyState />
           ) : viewMode() === "tree" ? (
-            <Scroll class="flex-1 px-1.5 py-1">
+            <Scroll class="flex-1 px-(--z-6) py-(--z-4)">
               <View class="gap-0">
                 <Each of={searchTreeRows()}>{(n) => <SearchTreeItem node={n} />}</Each>
               </View>
             </Scroll>
           ) : (
-            <Scroll class="flex-1 px-1.5 py-1">
+            <Scroll class="flex-1 px-(--z-6) py-(--z-4)">
               <Each of={sections()}>
                 {(s) => (
                   <SectionView
@@ -664,11 +665,11 @@ export function SearchPane() {
           )}
         </ResizablePanel>
         <ResizablePanel
-          size={previewWidth()}
-          minSize={PREVIEW_MIN_WIDTH}
-          maxSize={PREVIEW_MAX_WIDTH}
+          size={previewWidth() * zoom()}
+          minSize={PREVIEW_MIN_WIDTH * zoom()}
+          maxSize={PREVIEW_MAX_WIDTH * zoom()}
           visible={!!previewTarget()}
-          onResize={({ size }) => setPreviewWidth(size)}
+          onResize={({ size }) => setPreviewWidth(size / zoom())}
           class="min-h-0"
         >
           {previewTarget() ? <FilePreviewPane /> : <View />}
@@ -676,14 +677,14 @@ export function SearchPane() {
       </ResizablePanelGroup>
 
       {/* 底部状态条 */}
-      <View class="flex-row items-center gap-1.5 border-t border-border bg-card/60 px-2 py-1">
+      <View class="flex-row items-center gap-(--z-6) border-t border-border bg-card/60 px-(--z-8) py-(--z-4)">
         <View
           class={cls(
-            "size-1.5 rounded-full",
+            "size-(--z-6) rounded-full",
             toolReady() ? "bg-success" : "bg-destructive",
           )}
         />
-        <Text class="text-[10px] text-muted-foreground">
+        <Text class="text-(length:--z-10) text-muted-foreground">
           {toolReady()
             ? mode() === "files"
               ? `fd：${tools()?.fd.version || "已就绪"}`
@@ -691,7 +692,7 @@ export function SearchPane() {
             : "工具未就绪"}
         </Text>
         <View class="flex-1" />
-        <Text class="text-[10px] text-muted-foreground">
+        <Text class="text-(length:--z-10) text-muted-foreground">
           单击预览 · 双击打开文件 · Ctrl / Shift 多选 · 右键更多操作
         </Text>
       </View>
