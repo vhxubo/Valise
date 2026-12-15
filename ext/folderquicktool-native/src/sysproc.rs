@@ -39,6 +39,18 @@ pub fn run(program: &str, args: &[String]) -> std::io::Result<Output> {
     cmd.output()
 }
 
+/// 在指定工作目录下运行并等待（`svn status/log/diff` 依赖当前目录决定输出路径的基准）。
+pub fn run_in(cwd: &str, program: &str, args: &[String]) -> std::io::Result<Output> {
+    let mut cmd = Command::new(program);
+    cmd.current_dir(cwd)
+        .args(args)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    hide_console(&mut cmd);
+    cmd.output()
+}
+
 /// 启动一个自带窗口的控制台程序（`powershell -NoExit`），不等待。
 ///
 /// 不设 `creation_flags`（否则窗口被隐藏），也不碰 stdio（继承即可，

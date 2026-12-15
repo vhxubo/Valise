@@ -15,6 +15,45 @@ import {
   findCargo,
 } from "./test-helpers";
 
+test("分组提供文件夹选择器入口", async () => {
+  const app = await boot();
+  // 卡片头部的「+」按钮（点击会打开系统选择文件夹对话框）。
+  await app.waitUntil(() => app.shows("id:group-pick-default"), { timeout: 8000 });
+
+  // 右键菜单里也有「选择文件夹…」。不实际点击：会拉起系统模态框，无头宿主关不掉它。
+  await app.rightClick("id:group-default");
+  await app.waitUntil(() => app.texts().includes("选择文件夹…"), { timeout: 8000 });
+  const texts = app.texts();
+  expect(texts).toContain("选择文件夹…");
+  expect(texts).toContain("手动添加路径…");
+});
+
+test("分组支持折叠与展开", async () => {
+  const app = await boot();
+  await ensureExtBound(app);
+  // 折叠默认分组：文件夹行收起，分组标题与计数仍在。
+  await app.press("id:group-toggle-default");
+  await app.waitUntil(() => !app.texts().some((t) => t.includes("folderquicktool-native")), {
+    timeout: 8000,
+  });
+  expect(app.texts()).toContain("默认");
+
+  // 再点一次展开，文件夹行回来。
+  await app.press("id:group-toggle-default");
+  await app.waitUntil(() => app.texts().some((t) => t.includes("folderquicktool-native")), {
+    timeout: 8000,
+  });
+
+  // 顶部「全部折叠」一键收起全部分组，按钮随之变为「全部展开」。
+  await app.press("id:groups-toggle-all");
+  await app.waitUntil(() => app.texts().includes("全部展开"), { timeout: 8000 });
+  expect(app.texts().some((t) => t.includes("folderquicktool-native"))).toBe(false);
+  await app.press("id:groups-toggle-all");
+  await app.waitUntil(() => app.texts().some((t) => t.includes("folderquicktool-native")), {
+    timeout: 8000,
+  });
+});
+
 test("结果项右键菜单包含基础项", async () => {
   const app = await boot();
   await ensureExtBound(app);

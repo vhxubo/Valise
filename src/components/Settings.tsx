@@ -7,15 +7,15 @@ import type { CustomMenu, Settings } from "folderquicktool-native";
 import { config, saveMenus, saveSettings, showSettings, tools } from "../store";
 import { CENTER_LAYER_STYLE, cls, shortPath } from "../ui";
 
-const CARD = "w-[780px] gap-4 rounded-2xl border border-border bg-card p-5 shadow-2xl";
+const CARD = "w-[720px] gap-3 rounded-xl border border-border bg-card p-3 shadow-2xl";
 const INPUT =
-  "h-9 rounded-lg border border-input bg-background px-3 text-[13px] text-foreground";
+  "h-8 rounded-md border border-input bg-background px-2 text-[12px] text-foreground";
 const AREA =
-  "h-24 rounded-lg border border-input bg-background px-3 py-2 text-[12px] leading-relaxed text-foreground";
+  "h-20 rounded-md border border-input bg-background px-2 py-1.5 text-[11px] leading-relaxed text-foreground";
 const BTN_PRIMARY =
-  "h-8 items-center justify-center rounded-md bg-primary px-4 hover:bg-primary/90 active:bg-primary/80";
+  "h-7 items-center justify-center rounded-md bg-primary px-3 hover:bg-primary/90 active:bg-primary/80";
 const BTN_OUTLINE =
-  "h-8 items-center justify-center rounded-md border border-border bg-background px-4 hover:bg-accent active:bg-accent/70";
+  "h-7 items-center justify-center rounded-md border border-border bg-background px-3 hover:bg-accent active:bg-accent/70";
 
 function lines(text: string): string[] {
   const out: string[] = [];
@@ -35,8 +35,8 @@ function intOr(text: string, fallback: number, min: number, max: number): number
 function Field(props: { label: string; hint?: string; children: any }) {
   return (
     <View class="gap-1">
-      <Text class="text-[12px] font-medium text-foreground">{props.label}</Text>
-      {props.hint ? <Text class="text-[11px] text-muted-foreground">{props.hint}</Text> : null}
+      <Text class="text-[11px] font-medium text-foreground">{props.label}</Text>
+      {props.hint ? <Text class="text-[10px] text-muted-foreground">{props.hint}</Text> : null}
       {props.children}
     </View>
   );
@@ -45,12 +45,12 @@ function Field(props: { label: string; hint?: string; children: any }) {
 function SwitchRow(props: { label: string; hint: string; value: () => boolean; onChange: (v: boolean) => void }) {
   return (
     <View
-      class="flex-row items-center gap-3 rounded-lg border border-border bg-background px-3 py-2 hover:bg-accent/40"
+      class="flex-row items-center gap-2 rounded-md border border-border bg-background px-2 py-1.5 hover:bg-accent/40"
       onPress={() => props.onChange(!props.value())}
     >
       <View class="flex-1 gap-0.5">
-        <Text class="text-[12px] font-medium text-foreground">{props.label}</Text>
-        <Text class="text-[11px] text-muted-foreground">{props.hint}</Text>
+        <Text class="text-[11px] font-medium text-foreground">{props.label}</Text>
+        <Text class="text-[10px] text-muted-foreground">{props.hint}</Text>
       </View>
       <View
         class={cls(
@@ -65,15 +65,16 @@ function SwitchRow(props: { label: string; hint: string; value: () => boolean; o
 }
 
 /** 分段控件的一段（与主界面同一种样式）。 */
-function Tab(props: { active: boolean; label: string; onPress: () => void }) {
+function Tab(props: { active: boolean; label: string; onPress: () => void; testID?: string }) {
   return (
     <View
-      class={cls("rounded-md px-3 py-1", props.active ? "bg-card shadow-sm" : "hover:bg-accent/70")}
+      testID={props.testID}
+      class={cls("rounded px-1.5 py-0.5", props.active ? "bg-card shadow-sm" : "hover:bg-accent/70")}
       onPress={props.onPress}
     >
       <Text
         class={cls(
-          "text-[12px]",
+          "text-[11px]",
           props.active ? "font-medium text-foreground" : "text-muted-foreground",
         )}
       >
@@ -91,7 +92,7 @@ function StatusLine(props: { ok: boolean; text: string }) {
       <View class="flex-1" style={{ minWidth: 0 }}>
         <Text
           tooltip={props.text}
-          class={cls("text-[11px] truncate", props.ok ? "text-muted-foreground" : "text-destructive")}
+          class={cls("text-[10px] truncate", props.ok ? "text-muted-foreground" : "text-destructive")}
         >
           {props.text}
         </Text>
@@ -118,6 +119,8 @@ export function SettingsPanel() {
   const adminExts = signal(s.adminExtensions.join(", "));
   const respectIgnore = signal(s.respectIgnore);
   const followLinks = signal(s.followSymlinks);
+  const defaultMode = signal(s.defaultMode === "files" || s.defaultMode === "text" ? s.defaultMode : "vcs");
+  const defaultView = signal(s.defaultView === "tree" ? "tree" : "flat");
 
   const menus = signal<CustomMenu[]>([...cfg.menus]);
   const editing = signal<string | null>(null);
@@ -140,6 +143,8 @@ export function SettingsPanel() {
       maxMatchesPerFile: intOr(maxMatches(), 5, 1, 50),
       respectIgnore: respectIgnore(),
       followSymlinks: followLinks(),
+      defaultMode: defaultMode(),
+      defaultView: defaultView(),
     };
     saveSettings(next);
   };
@@ -175,25 +180,25 @@ export function SettingsPanel() {
   return (
     <Dialog open backdropClass="bg-scrim" style={CENTER_LAYER_STYLE} onOpenChange={(e) => !e.open && close()}>
       <View class={CARD}>
-        <View class="flex-row items-center gap-3">
-          <View class="gap-0.5" style={{ minWidth: 0 }}>
-            <Text class="text-[15px] font-semibold text-foreground">设置</Text>
+        <View class="flex-row items-center gap-2">
+          <View class="gap-0" style={{ minWidth: 0 }}>
+            <Text class="text-[13px] font-semibold text-foreground">设置</Text>
             <Text class="font-mono text-[10px] text-muted-foreground truncate">
               {tools()?.configPath ?? ""}
             </Text>
           </View>
           <View class="flex-1" />
-          <View class="flex-row items-center gap-0.5 rounded-lg bg-muted p-1">
+          <View class="flex-row items-center gap-0.5 rounded-md bg-muted p-0.5">
             <Tab active={tab() === "search"} label="搜索" onPress={() => tab.set("search")} />
             <Tab active={tab() === "admin"} label="管理员" onPress={() => tab.set("admin")} />
             <Tab active={tab() === "menus"} label="右键菜单" onPress={() => tab.set("menus")} />
           </View>
         </View>
 
-        <Scroll class="max-h-[440px]">
+        <Scroll class="max-h-[460px]">
           {tab() === "search" ? (
-            <View class="gap-3 pr-1">
-              <View class="flex-row gap-3">
+            <View class="gap-2 pr-1">
+              <View class="flex-row gap-2">
                 <View class="flex-1 gap-1">
                   <Field label="fd.exe 路径" hint="留空自动检测 PATH / scoop / winget">
                     <Input class={INPUT} value={fdPath()} onChange={(e) => fdPath.set(e.value)} placeholder="C:\\tools\\fd.exe" />
@@ -222,11 +227,36 @@ export function SettingsPanel() {
                 </View>
               </View>
 
-              <View class="gap-2.5 rounded-xl border border-border bg-muted/30 p-3">
-                <Text class="text-[12px] font-medium text-foreground">打开程序（双击 / 右键「打开」文件时）</Text>
-                <View class="flex-row items-center gap-2">
-                  <Text class="text-[11px] text-muted-foreground">用谁打开</Text>
-                  <View class="flex-row items-center gap-0.5 rounded-lg bg-muted p-1">
+              <View class="gap-1.5 rounded-lg border border-border bg-muted/30 p-2">
+                <Text class="text-[11px] font-medium text-foreground">默认视图</Text>
+                <View class="flex-row items-center gap-1.5">
+                  <Text class="text-[10px] text-muted-foreground">启动时默认模式</Text>
+                  <View class="flex-row items-center gap-0.5 rounded-md bg-muted p-0.5">
+                    <Tab testID="settings-mode-vcs" active={defaultMode() === "vcs"} label="变更工作区" onPress={() => defaultMode.set("vcs")} />
+                    <Tab testID="settings-mode-files" active={defaultMode() === "files"} label="文件名" onPress={() => defaultMode.set("files")} />
+                    <Tab testID="settings-mode-text" active={defaultMode() === "text"} label="文本" onPress={() => defaultMode.set("text")} />
+                  </View>
+                  <View class="flex-1" />
+                </View>
+                <View class="flex-row items-center gap-1.5">
+                  <Text class="text-[10px] text-muted-foreground">结果展示方式</Text>
+                  <View class="flex-row items-center gap-0.5 rounded-md bg-muted p-0.5">
+                    <Tab testID="settings-view-tree" active={defaultView() === "tree"} label="树状" onPress={() => defaultView.set("tree")} />
+                    <Tab testID="settings-view-flat" active={defaultView() === "flat"} label="平铺" onPress={() => defaultView.set("flat")} />
+                  </View>
+                  <View class="flex-1" />
+                  <Text class="text-[10px] text-muted-foreground">右侧工具条可随时切换</Text>
+                </View>
+                <Text class="text-[10px] leading-relaxed text-muted-foreground">
+                  树状 / 平铺对所有搜索数据生效：文件名结果、文本结果、变更工作区与历史文件列表。
+                </Text>
+              </View>
+
+              <View class="gap-1.5 rounded-lg border border-border bg-muted/30 p-2">
+                <Text class="text-[11px] font-medium text-foreground">打开程序（双击 / 右键「打开」文件时）</Text>
+                <View class="flex-row items-center gap-1.5">
+                  <Text class="text-[10px] text-muted-foreground">用谁打开</Text>
+                  <View class="flex-row items-center gap-0.5 rounded-md bg-muted p-0.5">
                     <Tab active={openWith() === "winc"} label="winc" onPress={() => openWith.set("winc")} />
                     <Tab active={openWith() === "default"} label="系统默认程序" onPress={() => openWith.set("default")} />
                   </View>
@@ -235,15 +265,15 @@ export function SettingsPanel() {
                 </View>
                 {openWith() === "winc" ? (
                   <View class="gap-2">
-                    <View class="flex-row items-center gap-2">
-                      <Text class="text-[11px] text-muted-foreground">窗口</Text>
-                      <View class="flex-row items-center gap-0.5 rounded-lg bg-muted p-1">
+                    <View class="flex-row items-center gap-1.5">
+                      <Text class="text-[10px] text-muted-foreground">窗口</Text>
+                      <View class="flex-row items-center gap-0.5 rounded-md bg-muted p-0.5">
                         <Tab active={wincFresh()} label="每次新窗口" onPress={() => wincFresh.set(true)} />
                         <Tab active={!wincFresh()} label="沿用已有窗口" onPress={() => wincFresh.set(false)} />
                       </View>
                       <View class="flex-1" />
                     </View>
-                    <Text class="text-[11px] leading-relaxed text-muted-foreground">
+                    <Text class="text-[10px] leading-relaxed text-muted-foreground">
                       {wincFresh()
                         ? "每次打开都新起一个 winc 进程（-n），并关闭 winc 的「启动时恢复上次标签」，窗口里只有刚打开的这个文件"
                         : "把文件作为新标签交给已在运行的 winc 窗口（winc 自己的配置不改动）"}
@@ -267,7 +297,7 @@ export function SettingsPanel() {
                 <Input class={AREA} multiline value={excludes()} onChange={(e) => excludes.set(e.value)} />
               </Field>
 
-              <View class="flex-row gap-3">
+              <View class="flex-row gap-2">
                 <View class="flex-1">
                   <Field label="文本搜索文件大小上限（MB）" hint="rg --max-filesize">
                     <Input class={INPUT} value={maxSize()} onChange={(e) => maxSize.set(e.value)} />
@@ -305,16 +335,16 @@ export function SettingsPanel() {
           ) : null}
 
           {tab() === "admin" ? (
-            <View class="gap-3 pr-1">
+            <View class="gap-2 pr-1">
               <Field
                 label="允许「管理员打开」的后缀白名单"
                 hint="只有这些后缀才会提权启动；其它类型（.txt / .log …）会被直接拦截并提示"
               >
                 <Input class={AREA} multiline value={adminExts()} onChange={(e) => adminExts.set(e.value)} />
               </Field>
-              <View class="gap-1.5 rounded-xl border border-border bg-muted/30 p-3">
+              <View class="gap-1.5 rounded-lg border border-border bg-muted/30 p-2">
                 <Text class="text-[12px] font-medium text-foreground">实现说明</Text>
-                <Text class="text-[11px] leading-relaxed text-muted-foreground">
+                <Text class="text-[10px] leading-relaxed text-muted-foreground">
                   提权通过 `Start-Process -Verb RunAs` 完成，脚本用 -EncodedCommand 传入以避免多层引号；
                   提权进程的工作目录不可靠，脚本里已先 Set-Location 到目标目录。
                   另外：本工具自身以管理员身份运行时，会因 UIPI 收不到普通权限资源管理器的拖放。
@@ -326,30 +356,30 @@ export function SettingsPanel() {
           {tab() === "menus" ? (
             <View class="gap-2 pr-1">
               <View class="flex-row items-center gap-2">
-                <Text class="text-[11px] text-muted-foreground">
+                <Text class="text-[10px] text-muted-foreground">
                   占位符：{"{file} {file_q} {dir} {dir_q} {name} {ext} {group} {folder} {line}"}
                 </Text>
                 <View class="flex-1" />
-                <View class="rounded-md px-2 py-1 hover:bg-primary/10 active:bg-primary/15" onPress={addMenu}>
-                  <Text class="text-[11px] font-medium text-primary">+ 新增菜单项</Text>
+                <View class="rounded px-1.5 py-0.5 hover:bg-primary/10 active:bg-primary/15" onPress={addMenu}>
+                  <Text class="text-[10px] font-medium text-primary">+ 新增菜单项</Text>
                 </View>
               </View>
 
               <Each of={menus()}>
                 {(m) => (
-                  <View class="gap-2 rounded-xl border border-border bg-background p-2.5">
-                    <View class="flex-row items-center gap-2">
-                      <Text class="text-[12px] font-medium text-foreground">{m().label}</Text>
-                      <View class="rounded bg-muted px-1.5 py-0.5">
+                  <View class="gap-1.5 rounded-lg border border-border bg-background p-2">
+                    <View class="flex-row items-center gap-1.5">
+                      <Text class="text-[11px] font-medium text-foreground">{m().label}</Text>
+                      <View class="rounded bg-muted px-1 py-px">
                         <Text class="text-[9px] text-muted-foreground">{m().target}</Text>
                       </View>
-                      <View class="rounded bg-muted px-1.5 py-0.5">
+                      <View class="rounded bg-muted px-1 py-px">
                         <Text class="text-[9px] text-muted-foreground">{m().mode}</Text>
                       </View>
                       <View class="flex-1" />
                       <View
                         class={cls(
-                          "rounded-md px-2 py-1",
+                          "rounded px-1.5 py-0.5",
                           m().enabled ? "bg-success/10 hover:bg-success/15" : "hover:bg-accent",
                         )}
                         onPress={() => patchMenu(m().id, { enabled: !m().enabled })}
@@ -364,21 +394,21 @@ export function SettingsPanel() {
                         </Text>
                       </View>
                       <View
-                        class="rounded-md px-2 py-1 hover:bg-accent"
+                        class="rounded px-1.5 py-0.5 hover:bg-accent"
                         onPress={() => editing.set(editing() === m().id ? null : m().id)}
                       >
                         <Text class="text-[10px] font-medium text-foreground">
                           {editing() === m().id ? "收起" : "编辑"}
                         </Text>
                       </View>
-                      <View class="rounded-md px-2 py-1 hover:bg-destructive/10" onPress={() => removeMenu(m().id)}>
+                      <View class="rounded px-1.5 py-0.5 hover:bg-destructive/10" onPress={() => removeMenu(m().id)}>
                         <Text class="text-[10px] font-medium text-destructive">删除</Text>
                       </View>
                     </View>
 
                     {editing() === m().id ? (
-                      <View class="gap-2">
-                        <View class="flex-row gap-2">
+                      <View class="gap-1.5">
+                        <View class="flex-row gap-1.5">
                           <View class="flex-1">
                             <Field label="名称">
                               <Input
@@ -400,14 +430,14 @@ export function SettingsPanel() {
                         </View>
                         <View class="flex-row items-center gap-2">
                           <Text class="text-[11px] text-muted-foreground">适用对象</Text>
-                          <View class="flex-row items-center gap-0.5 rounded-lg bg-muted p-1">
+                          <View class="flex-row items-center gap-0.5 rounded-md bg-muted p-0.5">
                             <Tab active={m().target === "file"} label="文件" onPress={() => patchMenu(m().id, { target: "file" })} />
                             <Tab active={m().target === "folder"} label="文件夹" onPress={() => patchMenu(m().id, { target: "folder" })} />
                             <Tab active={m().target === "group"} label="分组" onPress={() => patchMenu(m().id, { target: "group" })} />
                           </View>
                           <View class="flex-1" />
                           <Text class="text-[11px] text-muted-foreground">执行方式</Text>
-                          <View class="flex-row items-center gap-0.5 rounded-lg bg-muted p-1">
+                          <View class="flex-row items-center gap-0.5 rounded-md bg-muted p-0.5">
                             <Tab active={m().mode === "powershell"} label="PowerShell" onPress={() => patchMenu(m().id, { mode: "powershell" })} />
                             <Tab active={m().mode === "elevated"} label="提权" onPress={() => patchMenu(m().id, { mode: "elevated" })} />
                             <Tab active={m().mode === "shell"} label="cmd" onPress={() => patchMenu(m().id, { mode: "shell" })} />
@@ -423,7 +453,7 @@ export function SettingsPanel() {
                         </Field>
                       </View>
                     ) : (
-                      <Text class="font-mono text-[11px] text-muted-foreground truncate">{m().template}</Text>
+                      <Text class="font-mono text-[10px] text-muted-foreground truncate">{m().template}</Text>
                     )}
                   </View>
                 )}
@@ -432,8 +462,8 @@ export function SettingsPanel() {
           ) : null}
         </Scroll>
 
-        <View class="flex-row items-center gap-2 border-t border-border pt-3">
-          <Text class="text-[11px] text-muted-foreground">
+        <View class="flex-row items-center gap-2 border-t border-border pt-2">
+          <Text class="text-[10px] text-muted-foreground">
             配置保存在 %LOCALAPPDATA%\FolderQuickTool\config.json
           </Text>
           <View class="flex-1" />

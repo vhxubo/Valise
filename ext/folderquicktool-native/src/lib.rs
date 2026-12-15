@@ -6,6 +6,8 @@
 //! * `paths`   —— 拖入路径的规范化、去重、后缀处理；
 //! * `search`  —— `fd`（文件名）与 `rg`（文本）的调用与结果解析；
 //! * `repos`   —— 加入文件夹时递归发现 git / svn 仓库（含嵌套）并按层级组织；
+//! * `preview` —— 单文件预览：文本解码 / 截断、图片 data URL、二进制与缺失状态；
+//! * `vcs`     —— git / svn 的工作区状态、最近提交改动的文件列表与单文件 diff；
 //! * `shell`   —— PowerShell 打开 / 管理员提权 / 打开所在目录 / 复制路径；
 //! * `menu`    —— 自定义右键菜单的占位符替换与执行；
 //! * `sysproc` —— 子进程封装（隐藏控制台窗口、捕获输出）；
@@ -21,11 +23,14 @@ mod config;
 mod menu;
 mod model;
 mod paths;
+mod picker;
+mod preview;
 mod repos;
 mod search;
 mod shell;
 mod sysproc;
 mod tools;
+mod vcs;
 mod winc;
 
 pub use model::*;
@@ -39,6 +44,23 @@ fn native(registry: &mut Registry) {
 /// FolderQuickTool 的 Bridge 层。
 #[module]
 pub struct Fqt;
+
+/// 按搜索范围收集根目录：优先选中文件夹，否则取生效分组；为空时报可读错误。
+fn scoped_roots(
+    cfg: &Config,
+    group_ids: &[String],
+    folder_ids: &[String],
+) -> Result<Vec<RootInfo>, String> {
+    let roots = if folder_ids.is_empty() {
+        config::collect_roots(cfg, group_ids)
+    } else {
+        config::collect_selected_roots(cfg, folder_ids)
+    };
+    if roots.is_empty() {
+        return Err("当前搜索范围内还没有固定文件夹，先拖入一个文件夹试试。".into());
+    }
+    Ok(roots)
+}
 
 /// 把同步的阻塞逻辑放到后台线程跑，再把 `JoinError` 折成给用户看的消息。
 async fn off<T, F>(f: F) -> Result<T, String>
@@ -83,6 +105,12 @@ impl Fqt {
         group_id: String,
     ) -> Result<AddOutcome, String> {
         off(move || config::add_repos(nodes, &group_id)).await
+    }
+
+    /// 打开系统「选择文件夹」对话框（Windows 原生、支持多选），返回选中的绝对路径；
+    /// 取消时 `cancelled = true`、`paths` 为空。`initial_dir` 为空或不存在时用系统默认位置。
+    pub async fn pick_folders(initial_dir: String) -> Result<FolderPickResult, String> {
+        off(move || picker::pick_folders(&initial_dir, "选择文件夹")).await
     }
 
     /// 删除一个固定文件夹。
@@ -181,6 +209,54 @@ impl Fqt {
             search::search_text(&cfg.settings, &roots, &query)
         })
         .await
+    }
+
+    /// 读取单个文件的预览内容（单击搜索结果时调用）：文本截断后返回正文，小图转 data URL，
+    /// 二进制 / 空文件 / 不存在返回对应状态与提示，不抛错。
+    pub async fn preview_file(path: String) -> Result<FilePreview, String> {
+        off(move || Ok(preview::preview(&path))).await
+    }
+
+    /// 读取工作区编辑状态（`git status` / `svn status`）：哪些文件有未提交的修改。
+    /// `folder_ids` 非空时只扫描这些选中的固定文件夹，否则按 `group_ids`（生效分组）。
+    pub async fn vcs_status(
+        group_ids: Vec<String>,
+        folder_ids: Vec<String>,
+    ) -> Result<VcsStatusResult, String> {
+        off(move || {
+            let cfg = config::load()?;
+            let roots = scoped_roots(&cfg, &group_ids, &folder_ids)?;
+            Ok(vcs::worktree_status(&roots))
+        })
+        .await
+    }
+
+    /// 读取最近若干次提交 / 修订改动了哪些文件（新的在前）。
+    /// `limit` 为最多取多少条提交（1..=200）。
+    pub async fn vcs_history(
+        group_ids: Vec<String>,
+        folder_ids: Vec<String>,
+        limit: u32,
+    ) -> Result<VcsHistoryResult, String> {
+        off(move || {
+            let cfg = config::load()?;
+            let roots = scoped_roots(&cfg, &group_ids, &folder_ids)?;
+            Ok(vcs::history(&roots, limit))
+        })
+        .await
+    }
+
+    /// 取单个文件的 diff：`scope = "worktree"` 看工作区改动，`scope = "commit"`
+    /// 看某次提交（`commit_id`）里的改动；未跟踪文件会合成一份新增 diff。
+    pub async fn vcs_diff(
+        repo_kind: String,
+        repo_root: String,
+        path: String,
+        scope: String,
+        commit_id: String,
+        old_path: String,
+    ) -> Result<VcsDiffResult, String> {
+        off(move || vcs::diff(&repo_kind, &repo_root, &path, &scope, &commit_id, &old_path)).await
     }
 
     /// 按配置打开文件（winc / 系统默认程序），文件夹交给资源管理器。

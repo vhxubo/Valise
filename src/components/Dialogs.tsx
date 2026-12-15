@@ -21,14 +21,14 @@ import {
 } from "../store";
 import { CENTER_LAYER_STYLE, cls, shortPath } from "../ui";
 
-const CARD = "w-[560px] gap-4 rounded-2xl border border-border bg-card p-5 shadow-2xl";
+const CARD = "w-[520px] gap-3 rounded-xl border border-border bg-card p-3 shadow-2xl";
 
-const REPO_CARD = "w-[640px] gap-3 rounded-2xl border border-border bg-card p-5 shadow-2xl";
+const REPO_CARD = "w-[600px] gap-2 rounded-xl border border-border bg-card p-3 shadow-2xl";
 
 const BTN_PRIMARY =
-  "h-8 items-center justify-center rounded-md bg-primary px-4 hover:bg-primary/90 active:bg-primary/80";
+  "h-7 items-center justify-center rounded-md bg-primary px-3 hover:bg-primary/90 active:bg-primary/80";
 const BTN_OUTLINE =
-  "h-8 items-center justify-center rounded-md border border-border bg-background px-4 hover:bg-accent active:bg-accent/70";
+  "h-7 items-center justify-center rounded-md border border-border bg-background px-3 hover:bg-accent active:bg-accent/70";
 
 /** 仓库类型徽标配色（与左栏一致）。 */
 function kindTone(kind: string): string {
@@ -62,7 +62,7 @@ export function Dialogs() {
             <View class="flex-row items-center gap-2.5">
               <View
                 class={cls(
-                  "size-7 shrink-0 items-center justify-center rounded-full",
+                  "size-6 shrink-0 items-center justify-center rounded-full",
                   dialog()!.tone === "error" ? "bg-destructive/10" : "bg-primary/10",
                 )}
               >
@@ -77,14 +77,14 @@ export function Dialogs() {
               </View>
               <Text
                 class={cls(
-                  "flex-1 text-[14px] font-semibold",
+                  "flex-1 text-[13px] font-semibold",
                   dialog()!.tone === "error" ? "text-destructive" : "text-foreground",
                 )}
               >
                 {dialog()!.title}
               </Text>
             </View>
-            <Text class="text-[12px] leading-relaxed text-muted-foreground">{dialog()!.body}</Text>
+            <Text class="text-[11px] leading-relaxed text-muted-foreground">{dialog()!.body}</Text>
             <View class="flex-row justify-end gap-2">
               <Button class={BTN_PRIMARY} onPress={() => dialog.set(null)}>
                 <Text class="text-[12px] font-medium text-primary-foreground">知道了</Text>
@@ -108,7 +108,7 @@ export function Dialogs() {
         <View class="absolute bottom-10 right-6 max-w-[420px]">
           <View
             class={cls(
-              "flex-row items-center gap-2 rounded-xl border px-4 py-3 shadow-2xl",
+              "flex-row items-center gap-1.5 rounded-lg border px-3 py-2 shadow-2xl",
               notice()!.tone === "error"
                 ? "border-destructive/30 bg-destructive/10"
                 : "border-border bg-popover",
@@ -122,7 +122,7 @@ export function Dialogs() {
             />
             <Text
               class={cls(
-                "text-[12px]",
+                "text-[11px]",
                 notice()!.tone === "error" ? "text-destructive" : "text-popover-foreground",
               )}
             >
@@ -155,12 +155,12 @@ function PromptBox() {
     >
       <View class={CARD}>
         <View class="gap-1">
-          <Text class="text-[14px] font-semibold text-foreground">{state.title}</Text>
+          <Text class="text-[13px] font-semibold text-foreground">{state.title}</Text>
           <Text class="text-[11px] text-muted-foreground">{state.label}</Text>
         </View>
         <Input
           testID="prompt-input"
-          class="h-9 rounded-lg border border-input bg-background px-3 text-[13px] text-foreground"
+          class="h-8 rounded-md border border-input bg-background px-2 text-[12px] text-foreground"
           value={draft()}
           placeholder={state.placeholder}
           autoFocus
@@ -193,22 +193,22 @@ function PickerBox() {
     >
       <View class={CARD}>
         <View class="gap-1">
-          <Text class="text-[14px] font-semibold text-foreground">{state.title}</Text>
+          <Text class="text-[13px] font-semibold text-foreground">{state.title}</Text>
           <Text class="text-[11px] text-muted-foreground">{state.body}</Text>
         </View>
-        <View class="max-h-[320px] gap-1.5">
+        <View class="max-h-[300px] gap-1">
           <Each of={state.options}>
             {(o) => (
               <View
-                class="flex-row items-center gap-2 rounded-lg border border-border bg-background px-3 py-2.5 hover:border-primary/40 hover:bg-primary/5 active:bg-primary/10"
+                class="flex-row items-center gap-1.5 rounded-md border border-border bg-background px-2 py-1.5 hover:border-primary/40 hover:bg-primary/5 active:bg-primary/10"
                 onPress={() => {
                   picker.set(null);
                   state.onPick(o().id);
                 }}
               >
-                <Text class="text-[12px] font-medium text-foreground">{o().label}</Text>
+                <Text class="text-[11px] font-medium text-foreground">{o().label}</Text>
                 <View class="flex-1" />
-                <Text class="text-[11px] text-muted-foreground">{o().hint}</Text>
+                <Text class="text-[10px] text-muted-foreground">{o().hint}</Text>
               </View>
             )}
           </Each>
@@ -239,10 +239,10 @@ function RepoPickBox() {
     >
       <View class={REPO_CARD}>
         <View class="gap-1">
-          <Text class="text-[14px] font-semibold text-foreground">
+          <Text class="text-[13px] font-semibold text-foreground">
             {state.truncated ? "发现项目 / 仓库（部分）" : "发现项目 / 仓库"}
           </Text>
-          <Text class="text-[11px] leading-relaxed text-muted-foreground">
+          <Text class="text-[10px] leading-relaxed text-muted-foreground">
             {`从「${state.groupName}」中自动识别出 ${repoFlatNodes().length} 项：版本库、monorepo 工作区和有项目清单的目录会各自成节点，中间的空目录直接省略（层级自动收敛，无需设置）。勾选父级即搜索其下所有子级。已选 ${repoCheckedCount()} / ${repoFlatNodes().length} 个。`}
           </Text>
         </View>
@@ -251,7 +251,7 @@ function RepoPickBox() {
             {`已忽略 ${state.invalid.length} 个非文件夹项。`}
           </Text>
         ) : null}
-        <Scroll class="max-h-[360px] gap-0.5 rounded-lg border border-border bg-muted/30 p-1.5">
+        <Scroll class="max-h-[340px] gap-0 rounded-md border border-border bg-muted/30 p-1">
           <Each of={repoFlatNodes()}>
             {(entry) => {
               const node = entry().node;
@@ -263,7 +263,7 @@ function RepoPickBox() {
                   role="checkbox"
                   accessibilityState={{ checked: isChecked(node.id) }}
                   class={cls(
-                    "flex-row items-center gap-2 rounded-lg border px-2 py-1.5",
+                    "flex-row items-center gap-1.5 rounded-md border px-1.5 py-1",
                     isChecked(node.id)
                       ? "border-primary/40 bg-primary/10"
                       : "border-transparent hover:bg-accent/60",
@@ -272,14 +272,14 @@ function RepoPickBox() {
                 >
                   <View
                     class={cls(
-                      "size-4 shrink-0 items-center justify-center rounded border",
+                      "size-3.5 shrink-0 items-center justify-center rounded-[3px] border",
                       isChecked(node.id)
                         ? "border-primary bg-primary"
                         : "border-input bg-card",
                     )}
                   >
                     {isChecked(node.id) ? (
-                      <Text class="text-[10px] font-bold text-primary-foreground">✓</Text>
+                      <Text class="text-[9px] font-bold text-primary-foreground">✓</Text>
                     ) : null}
                   </View>
                   <Text class="shrink-0 font-mono text-[11px] text-muted-foreground">
@@ -295,13 +295,13 @@ function RepoPickBox() {
                       </Text>
                     </View>
                   ) : null}
-                  <View class={cls("shrink-0 rounded px-1.5 py-0.5", kindTone(node.kind))}>
+                  <View class={cls("shrink-0 rounded px-1 py-px", kindTone(node.kind))}>
                     <Text class={cls("text-[9px] font-semibold uppercase", kindText(node.kind))}>
                       {node.kind}
                     </Text>
                   </View>
-                  <View class="flex-1 gap-0.5" style={{ minWidth: 0 }}>
-                    <Text class="text-[12px] font-medium text-foreground truncate">{node.name}</Text>
+                  <View class="flex-1 gap-0" style={{ minWidth: 0 }}>
+                    <Text class="text-[11px] font-medium text-foreground truncate">{node.name}</Text>
                     <Text class="text-[10px] text-muted-foreground truncate">
                       {node.reason ? `${node.reason} · ` : ""}
                       {node.rel === "." ? shortPath(node.path, 46) : node.rel}
@@ -313,11 +313,11 @@ function RepoPickBox() {
           </Each>
         </Scroll>
         <View class="flex-row items-center gap-1">
-          <View class="rounded-md px-2 py-1 hover:bg-accent" onPress={() => selectAllRepos()}>
-            <Text class="text-[11px] font-medium text-primary">全选</Text>
+          <View class="rounded px-1.5 py-0.5 hover:bg-accent" onPress={() => selectAllRepos()}>
+            <Text class="text-[10px] font-medium text-primary">全选</Text>
           </View>
-          <View class="rounded-md px-2 py-1 hover:bg-accent" onPress={() => clearRepoSelection()}>
-            <Text class="text-[11px] text-muted-foreground">清空</Text>
+          <View class="rounded px-1.5 py-0.5 hover:bg-accent" onPress={() => clearRepoSelection()}>
+            <Text class="text-[10px] text-muted-foreground">清空</Text>
           </View>
           <View class="flex-1" />
           <Button class={BTN_OUTLINE} onPress={() => cancelRepoPick()}>

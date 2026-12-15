@@ -5,3 +5,8 @@ dist/
 test-fixtures-repos/
 ext/**/target/
 .workbuddy-ai/
+.workbuddy/
+test-fixtures-vcs/
+
+# 预览测试夹具
+test-fixtures-preview/

@@ -1,11 +1,12 @@
 /** UI 状态与动作：所有对 Rust 的调用都从这里出发，组件只读信号、调动作。 */
 
-import { computed, signal } from "nsh";
+import { Storage, computed, signal } from "nsh";
 import { Fqt } from "folderquicktool-native";
 import type {
   AddOutcome,
   Config,
   CustomMenu,
+  FilePreview,
   FileSearchResult,
   FolderEntry,
   Group,
@@ -13,12 +14,39 @@ import type {
   Settings,
   TextSearchResult,
   ToolStatus,
+  VcsChange,
+  VcsDiffResult,
+  VcsHistoryResult,
+  VcsStatusResult,
 } from "folderquicktool-native";
 
-import { buildSections, fromFileHits, fromTextHits, type GroupMode, type Row } from "./results";
+import {
+  buildSearchTree,
+  buildSections,
+  fromFileHits,
+  fromTextHits,
+  type GroupMode,
+  type Row,
+  type SearchTreeRow,
+} from "./results";
 import { errText, treePrefixes } from "./ui";
+import {
+  buildChangeSections,
+  buildChangeTree,
+  diffStats,
+  filterChanges,
+  filterCommits,
+  parseDiffLines,
+  statusSummary,
+} from "./vcs";
 
-export type SearchMode = "files" | "text";
+export type SearchMode = "files" | "text" | "vcs";
+
+/** 右侧搜索 / 变更列表的展示方式：平铺（原有分组列表）或树状（按目录层级）。 */
+export type ViewMode = "flat" | "tree";
+
+/** 变更模式的两个子页：当前工作区编辑状态 / 最近提交改动的文件。 */
+export type VcsTab = "worktree" | "history";
 
 export interface Notice {
   text: string;
@@ -79,8 +107,12 @@ export interface RepoPickState {
 export const config = signal<Config | null>(null);
 export const tools = signal<ToolStatus | null>(null);
 export const query = signal("");
-export const mode = signal<SearchMode>("files");
+export const mode = signal<SearchMode>("vcs");
 export const groupMode = signal<GroupMode>("root");
+/** 当前展示方式（启动时取设置里的默认值，工具条可随时切换）。 */
+export const viewMode = signal<ViewMode>("flat");
+/** 树状视图中被折叠的节点 key（目录 / 文本文件容器 / 根节点）。 */
+export const treeCollapsed = signal<Record<string, boolean>>({});
 export const loading = signal(false);
 export const errorText = signal<string | null>(null);
 export const notice = signal<Notice | null>(null);
@@ -94,11 +126,147 @@ export const repoChecked = signal<string[]>([]);
 export const repoExpanded = signal<string[]>([]);
 export const fileResult = signal<FileSearchResult | null>(null);
 export const textResult = signal<TextSearchResult | null>(null);
+// ---- 变更模式（git / svn）状态 ----
+export const vcsTab = signal<VcsTab>("worktree");
+/** 历史页最多取多少次提交（10 / 30 / 100）。 */
+export const vcsHistoryLimit = signal(30);
+export const vcsStatus = signal<VcsStatusResult | null>(null);
+export const vcsHistory = signal<VcsHistoryResult | null>(null);
+/** 当前选中查看 diff 的文件变更。 */
+export const vcsSelected = signal<VcsChange | null>(null);
+export const vcsDiff = signal<VcsDiffResult | null>(null);
+export const vcsDiffLoading = signal(false);
+export const vcsLoading = signal(false);
+/** 历史页里被折叠的提交 id。 */
+export const vcsCollapsedCommits = signal<Record<string, boolean>>({});
+/**
+ * 工作区状态标签里被反选（排除）的状态码。默认空数组 = 全选；
+ * 点击某个状态标签把它加入 / 移出这里，列表只显示未被排除的状态。
+ */
+export const vcsExcludedStatuses = signal<string[]>([]);
 export const collapsed = signal<Record<string, boolean>>({});
+/** 左侧栏分组的折叠状态（按分组 id，缺省为展开）。纯界面态，不落盘。 */
+export const collapsedGroups = signal<Record<string, boolean>>({});
 export const dragGroup = signal<string | null>(null);
 export const dragBind = signal(false);
 export const showSettings = signal(false);
 export const showHelp = signal(false);
+
+// ---- 主界面布局（标题栏侧栏开关 / 侧栏宽度） -----------------------------
+
+/** 侧栏宽度范围（点）：默认 272，拖动分隔条时限制在这个区间。 */
+export const SIDEBAR_MIN_WIDTH = 200;
+export const SIDEBAR_MAX_WIDTH = 520;
+export const SIDEBAR_DEFAULT_WIDTH = 272;
+
+/** 右侧文件预览宽度范围（点）：默认 520，拖动尽量放开，仅保留避免面板消失 / 爆表的边界。 */
+export const PREVIEW_MIN_WIDTH = 160;
+export const PREVIEW_MAX_WIDTH = 1600;
+export const PREVIEW_DEFAULT_WIDTH = 520;
+
+/** 变更模式右侧 diff 宽度范围（点）：与文件预览一致，尽量放开拖动范围。 */
+export const VCS_DIFF_MIN_WIDTH = 160;
+export const VCS_DIFF_MAX_WIDTH = 1600;
+export const VCS_DIFF_DEFAULT_WIDTH = 520;
+const UI_PREFS_KEY = "fqt.ui.v1";
+
+/** 左侧栏是否展开（由标题栏开关切换）。与宽度一起记入 Storage，下次启动恢复。 */
+export const sidebarOpen = signal(true);
+/** 左侧栏宽度（点），由标题栏下方、侧栏与主区域之间的分隔条拖动调整。 */
+export const sidebarWidth = signal(SIDEBAR_DEFAULT_WIDTH);
+/** 右侧预览宽度（点），由结果列表与预览面板之间的分隔条拖动调整。 */
+export const previewWidth = signal(PREVIEW_DEFAULT_WIDTH);
+/** 变更模式右侧 diff 预览宽度（点），由变更列表与 diff 面板之间的分隔条拖动调整。 */
+export const vcsDiffWidth = signal(VCS_DIFF_DEFAULT_WIDTH);
+
+let uiPrefsLoaded = false;
+
+function clampSidebarWidth(width: number): number {
+  if (!Number.isFinite(width)) return SIDEBAR_DEFAULT_WIDTH;
+  return Math.round(Math.min(SIDEBAR_MAX_WIDTH, Math.max(SIDEBAR_MIN_WIDTH, width)));
+}
+
+function clampPreviewWidth(width: number): number {
+  if (!Number.isFinite(width)) return PREVIEW_DEFAULT_WIDTH;
+  return Math.round(Math.min(PREVIEW_MAX_WIDTH, Math.max(PREVIEW_MIN_WIDTH, width)));
+}
+
+function clampVcsDiffWidth(width: number): number {
+  if (!Number.isFinite(width)) return VCS_DIFF_DEFAULT_WIDTH;
+  return Math.round(Math.min(VCS_DIFF_MAX_WIDTH, Math.max(VCS_DIFF_MIN_WIDTH, width)));
+}
+
+function saveUiPrefs() {
+  // 偏好还没读完时不写，避免用默认值覆盖上次保存的布局。
+  if (!uiPrefsLoaded) return;
+  const payload = JSON.stringify({
+    sidebarOpen: sidebarOpen(),
+    sidebarWidth: sidebarWidth(),
+    previewWidth: previewWidth(),
+    vcsDiffWidth: vcsDiffWidth(),
+  });
+  void Storage.setItem(UI_PREFS_KEY, payload).catch(() => {});
+}
+
+async function loadUiPrefs() {
+  try {
+    const raw = await Storage.getItem(UI_PREFS_KEY);
+    if (raw) {
+      const saved = JSON.parse(raw) as {
+        sidebarOpen?: unknown;
+        sidebarWidth?: unknown;
+        previewWidth?: unknown;
+        vcsDiffWidth?: unknown;
+      };
+      if (typeof saved.sidebarOpen === "boolean") sidebarOpen.set(saved.sidebarOpen);
+      if (typeof saved.sidebarWidth === "number") sidebarWidth.set(clampSidebarWidth(saved.sidebarWidth));
+      if (typeof saved.previewWidth === "number") previewWidth.set(clampPreviewWidth(saved.previewWidth));
+      if (typeof saved.vcsDiffWidth === "number") vcsDiffWidth.set(clampVcsDiffWidth(saved.vcsDiffWidth));
+    }
+  } catch {
+    // 存储不可用或内容损坏时退回默认布局，不影响启动。
+  } finally {
+    uiPrefsLoaded = true;
+  }
+}
+
+/** 切换侧栏展开 / 收起（标题栏按钮）。 */
+export function toggleSidebar() {
+  sidebarOpen.set(!sidebarOpen());
+  saveUiPrefs();
+}
+
+/** 设置侧栏展开状态（收起后仍保留上次宽度，再展开时恢复）。 */
+export function setSidebarOpen(open: boolean) {
+  if (sidebarOpen() === open) return;
+  sidebarOpen.set(open);
+  saveUiPrefs();
+}
+
+/** 拖动分隔条结束后写入侧栏宽度（限制在 [SIDEBAR_MIN_WIDTH, SIDEBAR_MAX_WIDTH]）。 */
+export function setSidebarWidth(width: number) {
+  const next = clampSidebarWidth(width);
+  if (next === sidebarWidth()) return;
+  sidebarWidth.set(next);
+  saveUiPrefs();
+}
+
+/** 拖动预览分隔条后写入宽度（限制在 [PREVIEW_MIN_WIDTH, PREVIEW_MAX_WIDTH]）。 */
+export function setPreviewWidth(width: number) {
+  const next = clampPreviewWidth(width);
+  if (next === previewWidth()) return;
+  previewWidth.set(next);
+  saveUiPrefs();
+}
+
+/** 拖动 diff 分隔条后写入宽度（限制在 [VCS_DIFF_MIN_WIDTH, VCS_DIFF_MAX_WIDTH]）。 */
+export function setVcsDiffWidth(width: number) {
+  const next = clampVcsDiffWidth(width);
+  if (next === vcsDiffWidth()) return;
+  vcsDiffWidth.set(next);
+  saveUiPrefs();
+}
+
 /** 结果列表里被选中的行 key（多选：Ctrl 加选 / Shift 连选）。 */
 export const selectedKeys = signal<string[]>([]);
 // Shift 连选的锚点：记录上一次普通/Ctrl 点击的结果行。
@@ -127,6 +295,18 @@ export const rows = computed<Row[]>(() => {
 });
 
 export const sections = computed(() => buildSections(groupMode(), rows()));
+
+/** 当前搜索结果对应的可见树状行（折叠的子树不出现）。 */
+export const searchTreeRows = computed<SearchTreeRow[]>(() =>
+  buildSearchTree(rows(), treeCollapsed()),
+);
+
+/** 当前搜索结果树里所有可折叠节点的 key（「全收起」用）。 */
+export const searchTreeCollapsibleKeys = computed<string[]>(() =>
+  buildSearchTree(rows(), {})
+    .filter((r) => r.hasChildren)
+    .map((r) => r.key),
+);
 
 export const activeGroups = computed(() => config()?.activeGroups ?? []);
 
@@ -187,15 +367,23 @@ export function selectFolder(folderId: string, control: boolean, shift: boolean)
       : [...current, folderId];
     selectedFolderIds.set(next);
     selectionAnchor.set(folderId);
+    reloadVcsIfActive();
     return;
   }
   selectedFolderIds.set(current.length === 1 && current[0] === folderId ? [] : [folderId]);
   selectionAnchor.set(folderId);
+  reloadVcsIfActive();
+}
+
+/** 变更模式下切换搜索范围后自动刷新。 */
+function reloadVcsIfActive() {
+  if (mode() === "vcs") loadVcs();
 }
 
 export function clearFolderSelection() {
   selectedFolderIds.set([]);
   selectionAnchor.set(null);
+  reloadVcsIfActive();
 }
 
 // ---- 结果列表多选 ---------------------------------------------------------
@@ -257,12 +445,80 @@ export function ensureRowSelected(key: string) {
   selectedKeys.set([key]);
   resultSelectionAnchor.set(key);
   collapseMemory = null;
+  // 右键未选中的行时先单选并同步右侧预览（与变更模式右键即看 diff 的行为一致）。
+  const row = rows().find((r) => r.key === key);
+  if (row) previewRow(row);
 }
 
 export function clearRowSelection() {
   selectedKeys.set([]);
   resultSelectionAnchor.set(null);
   collapseMemory = null;
+  closePreview();
+}
+
+// ---- 文件预览（单击结果行右侧展示） ----------------------------------------
+
+/** 右侧预览的目标：路径 + 文件名 + 文本搜索命中的行号（文件名模式为 0）。 */
+export interface PreviewTarget {
+  path: string;
+  name: string;
+  ext: string;
+  line: number;
+}
+
+/** 当前预览的文件（空表示未打开预览，结果列表占满整个区域）。 */
+export const previewTarget = signal<PreviewTarget | null>(null);
+/** 当前预览的读取结果。 */
+export const previewData = signal<FilePreview | null>(null);
+export const previewLoading = signal(false);
+let previewRequestSeq = 0;
+
+/** 关闭右侧预览并丢弃尚未返回的读取结果。 */
+export function closePreview() {
+  previewRequestSeq += 1;
+  previewTarget.set(null);
+  previewData.set(null);
+  previewLoading.set(false);
+}
+
+/**
+ * 单击结果行：立即展开右侧预览并异步读取文件内容。
+ * 用请求序号丢弃过期响应——快速连续点不同文件时，先发出的读取不会覆盖后点的结果。
+ */
+export async function previewRow(row: Row) {
+  const seq = ++previewRequestSeq;
+  previewTarget.set({
+    path: row.path,
+    name: row.name,
+    ext: row.ext,
+    line: row.kind === "text" ? row.line : 0,
+  });
+  previewData.set(null);
+  previewLoading.set(true);
+  try {
+    const r = await Fqt.previewFile(row.path);
+    if (seq !== previewRequestSeq) return;
+    previewData.set(r);
+  } catch (e) {
+    if (seq !== previewRequestSeq) return;
+    previewData.set({
+      path: row.path,
+      name: row.name,
+      ext: row.ext,
+      size: 0,
+      modified: 0,
+      kind: "missing",
+      language: "",
+      text: "",
+      truncated: false,
+      lines: 0,
+      dataUrl: "",
+      message: errText(e),
+    });
+  } finally {
+    if (seq === previewRequestSeq) previewLoading.set(false);
+  }
 }
 
 /** 当前多选里涉及的唯一文件数（文本模式同一文件多行只算一个）。 */
@@ -350,14 +606,34 @@ function applyConfig(next: Config) {
   const valid = new Set(next.groups.flatMap((g) => g.folders.map((f) => f.id)));
   const picked = selectedFolderIds().filter((id) => valid.has(id));
   if (picked.length !== selectedFolderIds().length) selectedFolderIds.set(picked);
+  // 分组被删掉后顺手清掉它的折叠记录，避免残留。
+  const alive = new Set(next.groups.map((g) => g.id));
+  const cg = collapsedGroups();
+  const kept: Record<string, boolean> = {};
+  for (const id of Object.keys(cg)) if (alive.has(id)) kept[id] = cg[id];
+  if (Object.keys(kept).length !== Object.keys(cg).length) collapsedGroups.set(kept);
 }
 
 // ---- 启动 ---------------------------------------------------------------
 
+/** 设置里的默认模式：只认已知值，其余回退到「变更工作区」。 */
+function normalizeDefaultMode(value: string | undefined): SearchMode {
+  return value === "files" || value === "text" ? value : "vcs";
+}
+
+function applyDefaultView(value: string | undefined) {
+  viewMode.set(value === "tree" ? "tree" : "flat");
+}
+
 export async function boot() {
   try {
+    await loadUiPrefs();
     const cfg = await Fqt.loadConfig();
     applyConfig(cfg);
+    const startMode = normalizeDefaultMode(cfg.settings.defaultMode);
+    mode.set(startMode);
+    if (startMode === "vcs") vcsTab.set("worktree");
+    applyDefaultView(cfg.settings.defaultView);
     const st = await Fqt.detectTools();
     tools.set(st);
     if (!st.fd.available || !st.rg.available) {
@@ -365,6 +641,13 @@ export async function boot() {
         .filter(Boolean)
         .join(" / ");
       errorText.set(`未检测到 ${missing}，对应搜索不可用。点右上角「设置」可指定路径，或按提示安装。`);
+    }
+    // 默认停在「变更工作区」时，启动后自动读取一次工作区状态；没有可搜索的根目录就不弹提示。
+    if (mode() === "vcs") {
+      const hasRoots = cfg.groups.some(
+        (g) => cfg.activeGroups.includes(g.id) && g.folders.length > 0,
+      );
+      if (hasRoots) loadVcs();
     }
   } catch (e) {
     errorText.set(errText(e));
@@ -374,6 +657,11 @@ export async function boot() {
 // ---- 搜索 ---------------------------------------------------------------
 
 export async function runSearch() {
+  // 变更模式下「搜索」按钮 / 回车 = 刷新（输入框只用来筛选当前列表）。
+  if (mode() === "vcs") {
+    await loadVcs();
+    return;
+  }
   const q = query().trim();
   if (!q) {
     toast("请输入要搜索的内容", "error");
@@ -402,6 +690,7 @@ export async function runSearch() {
       if (r.hits.length === 0) toast(`没有匹配「${q}」的文本`);
     }
     collapsed.set({});
+    treeCollapsed.set({});
     clearRowSelection();
   } catch (e) {
     const msg = errText(e);
@@ -414,10 +703,26 @@ export async function runSearch() {
 
 export function switchMode(next: SearchMode) {
   if (mode() === next) return;
+  const fromVcs = mode() === "vcs";
   mode.set(next);
   fileResult.set(null);
   textResult.set(null);
+  treeCollapsed.set({});
   clearRowSelection();
+  vcsSelected.set(null);
+  vcsDiff.set(null);
+  vcsStatus.set(null);
+  vcsHistory.set(null);
+  vcsExcludedStatuses.set([]);
+  errorText.set(null);
+  if (next === "vcs") {
+    // 进入变更模式时清掉搜索词，避免把上一次的搜索关键词当成列表筛选条件。
+    query.set("");
+    loadVcs();
+    return;
+  }
+  // 变更模式里的输入框是列表筛选词，切回搜索时不该拿它去自动搜。
+  if (fromVcs) query.set("");
   const q = query().trim();
   if (q) runSearch();
 }
@@ -425,6 +730,29 @@ export function switchMode(next: SearchMode) {
 export function switchGroupMode(next: GroupMode) {
   groupMode.set(next);
   collapsed.set({});
+}
+
+export function switchViewMode(next: ViewMode) {
+  if (viewMode() === next) return;
+  viewMode.set(next);
+}
+
+export function toggleTreeCollapsed(key: string) {
+  const cur = treeCollapsed();
+  const next = { ...cur };
+  if (next[key]) delete next[key];
+  else next[key] = true;
+  treeCollapsed.set(next);
+}
+
+export function expandAllTree() {
+  treeCollapsed.set({});
+}
+
+export function collapseTree(keys: string[]) {
+  const next: Record<string, boolean> = {};
+  for (const k of keys) next[k] = true;
+  treeCollapsed.set(next);
 }
 
 export function toggleSection(key: string) {
@@ -443,6 +771,33 @@ export function collapseAll(keys: string[]) {
 
 export function expandAll() {
   collapsed.set({});
+}
+
+// ---- 左侧栏分组折叠 -------------------------------------------------------
+
+/** 某个分组当前是否折叠（缺省展开）。 */
+export function isGroupCollapsed(groupId: string): boolean {
+  return !!collapsedGroups()[groupId];
+}
+
+/** 折叠 / 展开一个分组卡片。 */
+export function toggleGroupCollapsed(groupId: string) {
+  const next = { ...collapsedGroups() };
+  if (next[groupId]) delete next[groupId];
+  else next[groupId] = true;
+  collapsedGroups.set(next);
+}
+
+/** 折叠全部给定分组。 */
+export function collapseAllGroups(ids: string[]) {
+  const next: Record<string, boolean> = {};
+  for (const id of ids) next[id] = true;
+  collapsedGroups.set(next);
+}
+
+/** 展开全部（清空折叠记录）。 */
+export function expandAllGroups() {
+  collapsedGroups.set({});
 }
 
 // ---- 拖入绑定 / 仓库层级发现 ---------------------------------------------
@@ -474,8 +829,12 @@ function reportAddOutcome(out: AddOutcome, noun = "文件夹") {
   }
   if (out.added.length) {
     toast(parts.join("，"));
-    const q = query().trim();
-    if (q) runSearch();
+    if (mode() === "vcs") {
+      loadVcs();
+    } else {
+      const q = query().trim();
+      if (q) runSearch();
+    }
   } else if (out.duplicates.length && out.invalid.length === 0) {
     toast(parts.join("，"));
   }
@@ -517,6 +876,28 @@ export async function bindPaths(uris: string[], groupId: string) {
     reportAddOutcome(out);
   } catch (e) {
     alert("加入文件夹失败", errText(e));
+  }
+}
+
+/** 选择文件夹对话框的起始目录：优先该组第一个仍存在的固定文件夹，没有则留空（系统默认位置）。 */
+function pickerStartDir(groupId: string): string {
+  const g = config()?.groups.find((x) => x.id === groupId);
+  return g?.folders.find((f) => f.exists)?.path ?? "";
+}
+
+/**
+ * 打开系统「选择文件夹」对话框，把选中的文件夹绑定到指定分组。
+ *
+ * 取消时什么都不做；选中后复用 `bindPaths`（先识别仓库，需要时弹层级选择），
+ * 与拖入 / 手动添加走同一条校验与落盘链路。
+ */
+export async function pickFoldersInto(groupId: string) {
+  try {
+    const r = await Fqt.pickFolders(pickerStartDir(groupId));
+    if (r.cancelled || r.paths.length === 0) return;
+    await bindPaths(r.paths, groupId);
+  } catch (e) {
+    alert("选择文件夹失败", errText(e));
   }
 }
 
@@ -664,6 +1045,7 @@ export async function toggleGroupActive(groupId: string) {
   }
   try {
     applyConfig(await Fqt.setActiveGroups(next));
+    reloadVcsIfActive();
   } catch (e) {
     toast(errText(e), "error");
   }
@@ -674,6 +1056,7 @@ export async function activateAllGroups() {
   if (!cfg) return;
   try {
     applyConfig(await Fqt.setActiveGroups(cfg.groups.map((g) => g.id)));
+    reloadVcsIfActive();
   } catch (e) {
     toast(errText(e), "error");
   }
@@ -701,6 +1084,7 @@ export async function deleteGroup(groupId: string) {
   try {
     applyConfig(await Fqt.deleteGroup(groupId));
     toast("分组已删除");
+    reloadVcsIfActive();
   } catch (e) {
     alert("删除分组失败", errText(e));
   }
@@ -719,6 +1103,7 @@ export async function removeFolder(folderId: string) {
   try {
     applyConfig(await Fqt.removeFolder(folderId));
     toast("已移除该文件夹");
+    reloadVcsIfActive();
   } catch (e) {
     alert("移除失败", errText(e));
   }
@@ -728,6 +1113,7 @@ export async function moveFolder(folderId: string, groupId: string) {
   try {
     applyConfig(await Fqt.moveFolder(folderId, groupId));
     toast("已移动到新分组");
+    reloadVcsIfActive();
   } catch (e) {
     alert("移动失败", errText(e));
   }
@@ -738,6 +1124,12 @@ export async function saveSettings(settings: Settings) {
     applyConfig(await Fqt.updateSettings(settings));
     const st = await Fqt.detectTools();
     tools.set(st);
+    applyDefaultView(settings.defaultView);
+    const targetMode = normalizeDefaultMode(settings.defaultMode);
+    if (targetMode !== mode()) {
+      if (targetMode === "vcs") vcsTab.set("worktree");
+      switchMode(targetMode);
+    }
     toast("设置已保存");
     showSettings.set(false);
   } catch (e) {
@@ -753,6 +1145,255 @@ export async function saveMenus(menus: CustomMenu[]) {
   } catch (e) {
     alert("保存菜单失败", errText(e));
   }
+}
+
+// ---- 变更模式（git / svn） -------------------------------------------------
+
+// 并发请求的序号：快速切换页签 / 范围时丢弃过期结果，避免旧响应覆盖新列表或新 diff。
+let vcsRequestSeq = 0;
+let vcsDiffRequestSeq = 0;
+
+/** 工作区页里第一个可见的变更（用于加载后自动选中并展示 diff）。 */
+function firstVisibleChange(
+  res: VcsStatusResult,
+  filter: string,
+  excluded: readonly string[] = [],
+): VcsChange | null {
+  return filterChanges(res.changes, filter, excluded)[0] ?? null;
+}
+
+/** 历史页里第一条可见提交的第一个文件。 */
+function firstHistoryChange(res: VcsHistoryResult, filter: string): VcsChange | null {
+  const commits = filterCommits(res.commits, filter);
+  for (const c of commits) {
+    if (c.files && c.files.length > 0) return c.files[0];
+  }
+  return null;
+}
+
+/**
+ * 读取当前子页的数据：工作区状态（`git status` / `svn status`）或最近提交历史。
+ * 加载完成后自动选中第一个文件，右侧立刻展示它的 diff。
+ */
+export async function loadVcs() {
+  const cfg = config();
+  if (!cfg) return;
+  if (cfg.groups.every((g) => g.folders.length === 0)) {
+    alert("还没有固定文件夹", "先把常用文件夹拖到左侧的分组里（或底部绑定区），再查看变更。");
+    return;
+  }
+  const ids = cfg.activeGroups;
+  const folderIds = selectedFolderIds();
+  const tab = vcsTab();
+  const filter = query().trim();
+  const seq = ++vcsRequestSeq;
+  vcsLoading.set(true);
+  errorText.set(null);
+  vcsSelected.set(null);
+  vcsDiff.set(null);
+  vcsDiffLoading.set(false);
+  treeCollapsed.set({});
+  try {
+    if (tab === "worktree") {
+      const r = await Fqt.vcsStatus(ids, folderIds);
+      if (seq !== vcsRequestSeq) return;
+      vcsStatus.set(r);
+      vcsHistory.set(null);
+      vcsCollapsedCommits.set({});
+      const first = firstVisibleChange(r, filter, vcsExcludedStatuses());
+      if (first) selectVcsChange(first);
+    } else {
+      const r = await Fqt.vcsHistory(ids, folderIds, vcsHistoryLimit());
+      if (seq !== vcsRequestSeq) return;
+      vcsHistory.set(r);
+      vcsStatus.set(null);
+      vcsCollapsedCommits.set({});
+      const first = firstHistoryChange(r, filter);
+      if (first) selectVcsChange(first);
+    }
+  } catch (e) {
+    if (seq !== vcsRequestSeq) return;
+    const msg = errText(e);
+    errorText.set(msg);
+    alert("读取变更失败", msg);
+  } finally {
+    if (seq === vcsRequestSeq) vcsLoading.set(false);
+  }
+}
+
+export function refreshVcs() {
+  loadVcs();
+}
+
+export function switchVcsTab(next: VcsTab) {
+  if (vcsTab() === next) return;
+  vcsTab.set(next);
+  vcsSelected.set(null);
+  vcsDiff.set(null);
+  vcsExcludedStatuses.set([]);
+  loadVcs();
+}
+
+export function setVcsLimit(n: number) {
+  if (vcsHistoryLimit() === n) return;
+  vcsHistoryLimit.set(n);
+  if (vcsTab() === "history") loadVcs();
+}
+
+export function toggleVcsCommit(id: string) {
+  const cur = vcsCollapsedCommits();
+  const next = { ...cur };
+  if (next[id]) delete next[id];
+  else next[id] = true;
+  vcsCollapsedCommits.set(next);
+}
+
+export function expandAllVcsCommits() {
+  vcsCollapsedCommits.set({});
+}
+
+export function collapseAllVcsCommits(ids: string[]) {
+  const next: Record<string, boolean> = {};
+  for (const id of ids) next[id] = true;
+  vcsCollapsedCommits.set(next);
+}
+
+/** 某个状态标签当前是否处于选中（未反选）状态。 */
+export function isVcsStatusActive(status: string): boolean {
+  return !vcsExcludedStatuses().includes(status);
+}
+
+/** 状态筛选变化后，若当前选中的文件被隐藏，就自动改选第一个可见项（没有可见项则清空 diff）。 */
+function syncVcsSelectionWithFilter() {
+  if (vcsTab() !== "worktree") return;
+  const res = vcsStatus();
+  if (!res) return;
+  const visible = filterChanges(res.changes, query(), vcsExcludedStatuses());
+  const sel = vcsSelected();
+  if (sel && visible.some((c) => isVcsSelected(c))) return;
+  const first = visible[0] ?? null;
+  if (first) {
+    selectVcsChange(first);
+    return;
+  }
+  vcsSelected.set(null);
+  vcsDiff.set(null);
+  vcsDiffRequestSeq += 1;
+  vcsDiffLoading.set(false);
+}
+
+/** 点击工作区状态标签：默认全选，点一下反选（排除该状态），再点恢复。 */
+export function toggleVcsStatus(status: string) {
+  const cur = vcsExcludedStatuses();
+  const next = cur.includes(status) ? cur.filter((s) => s !== status) : [...cur, status];
+  vcsExcludedStatuses.set(next);
+  syncVcsSelectionWithFilter();
+}
+
+/** 恢复全选（清空所有状态反选）。 */
+export function clearVcsStatusFilter() {
+  if (vcsExcludedStatuses().length === 0) return;
+  vcsExcludedStatuses.set([]);
+  syncVcsSelectionWithFilter();
+}
+
+/** 选中一个变更文件并加载它的 diff（工作区改动 / 某次提交里的改动）。 */
+export async function selectVcsChange(change: VcsChange) {
+  vcsSelected.set(change);
+  const seq = ++vcsDiffRequestSeq;
+  vcsDiff.set(null);
+  vcsDiffLoading.set(true);
+  try {
+    const scope = change.commitId ? "commit" : "worktree";
+    const r = await Fqt.vcsDiff(
+      change.repoKind,
+      change.repoRoot,
+      change.path,
+      scope,
+      change.commitId || "",
+      change.oldPath || "",
+    );
+    if (seq !== vcsDiffRequestSeq) return;
+    vcsDiff.set(r);
+  } catch (e) {
+    if (seq !== vcsDiffRequestSeq) return;
+    vcsDiff.set({
+      text: "",
+      binary: false,
+      empty: true,
+      truncated: false,
+      message: errText(e),
+      command: "",
+    });
+  } finally {
+    if (seq === vcsDiffRequestSeq) vcsDiffLoading.set(false);
+  }
+}
+
+/** 双击 / 右键「打开」：按配置的程序打开文件。 */
+export async function openVcsChange(change: VcsChange) {
+  await openPath(change.path);
+}
+
+/** 工作区页当前可见（经过筛选）的变更分组。 */
+export const vcsChangeSections = computed(() =>
+  buildChangeSections(vcsStatus()?.changes ?? [], query(), vcsExcludedStatuses()),
+);
+
+/** 历史页当前可见（经过筛选）的提交列表。 */
+export const vcsVisibleCommits = computed(() =>
+  filterCommits(vcsHistory()?.commits ?? [], query()),
+);
+
+/** 工作区页每个仓库分组及其对应的树状行。 */
+export const vcsWorktreeSections = computed(() =>
+  vcsChangeSections().map((s) => ({
+    ...s,
+    treeRows: buildChangeTree(s.changes, treeCollapsed(), s.key),
+  })),
+);
+
+/** 历史页每条提交及其文件列表对应的树状行。 */
+export const vcsHistoryViews = computed(() =>
+  vcsVisibleCommits().map((c) => ({
+    commit: c,
+    treeRows: buildChangeTree(c.files ?? [], treeCollapsed(), `c:${c.id}`),
+  })),
+);
+
+/** 当前变更视图里所有可折叠树节点的 key（「全收起」用）。 */
+export const vcsTreeCollapsibleKeys = computed<string[]>(() => {
+  if (vcsTab() === "worktree") {
+    return vcsChangeSections().flatMap((s) =>
+      buildChangeTree(s.changes, {}, s.key)
+        .filter((r) => r.hasChildren)
+        .map((r) => r.key),
+    );
+  }
+  return vcsVisibleCommits().flatMap((c) =>
+    buildChangeTree(c.files ?? [], {}, `c:${c.id}`)
+      .filter((r) => r.hasChildren)
+      .map((r) => r.key),
+  );
+});
+
+/** 当前 diff 拆成带类型的行，供界面着色渲染。 */
+export const vcsDiffLines = computed(() => parseDiffLines(vcsDiff()?.text ?? ""));
+
+/** 当前 diff 的新增 / 删除行数。 */
+export const vcsDiffStat = computed(() => diffStats(vcsDiff()?.text ?? ""));
+
+/** 工作区变更按状态码汇总（修改 3 · 新增 1 …）。 */
+export const vcsSummary = computed(() => statusSummary(vcsStatus()?.changes ?? []));
+
+/** 当前选中的变更是否就是这一条（按提交 + 路径比较）。 */
+export function isVcsSelected(change: VcsChange): boolean {
+  const sel = vcsSelected();
+  if (!sel) return false;
+  return (
+    (sel.commitId || "") === (change.commitId || "") &&
+    sel.path.toLowerCase() === change.path.toLowerCase()
+  );
 }
 
 // ---- 打开 / 执行 ---------------------------------------------------------

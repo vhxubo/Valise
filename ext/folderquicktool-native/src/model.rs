@@ -117,6 +117,10 @@ pub struct Settings {
     pub respect_ignore: bool,
     /// 是否跟随符号链接 / junction。
     pub follow_symlinks: bool,
+    /// 启动时默认打开的模式：`vcs`（变更工作区）/ `files`（文件名）/ `text`（文本）。
+    pub default_mode: String,
+    /// 结果列表默认展示方式：`flat`（平铺）/ `tree`（树状）。
+    pub default_view: String,
 }
 
 fn strings(items: &[&str]) -> Vec<String> {
@@ -156,6 +160,8 @@ impl Default for Settings {
             max_matches_per_file: 5,
             respect_ignore: false,
             follow_symlinks: false,
+            default_mode: "vcs".into(),
+            default_view: "flat".into(),
         }
     }
 }
@@ -247,6 +253,15 @@ fn default_menus() -> Vec<CustomMenu> {
             enabled: true,
         },
     ]
+}
+
+/// 系统「选择文件夹」对话框的结果。
+#[derive(Debug, Clone, JsObject)]
+pub struct FolderPickResult {
+    /// 用户是否取消了对话框（取消时 `paths` 为空）。
+    pub cancelled: bool,
+    /// 选中的文件夹绝对路径（已规范化、按 Windows 规则去重）。
+    pub paths: Vec<String>,
 }
 
 /// 拖入绑定的结果：成功的、重复的、无效的。
@@ -407,5 +422,154 @@ pub struct ActionOutcome {
     /// 给用户看的说明。
     pub message: String,
     /// 实际执行的命令（PowerShell 脚本或命令行）。
+    pub command: String,
+}
+
+/// 本次变更扫描涉及的一个版本库（绑定的根目录 + 实际版本库根）。
+#[derive(Debug, Clone, JsObject)]
+pub struct VcsRepoInfo {
+    /// `git` / `svn`。
+    pub kind: String,
+    /// 绑定的固定文件夹路径。
+    pub root_path: String,
+    /// 版本库根目录（git 顶层 / svn 工作副本根）。
+    pub repo_root: String,
+    /// 所属分组 id。
+    pub group_id: String,
+    /// 所属分组名。
+    pub group_name: String,
+    /// 固定文件夹展示名。
+    pub root_name: String,
+}
+
+/// 一条文件变更（工作区状态里的一个文件，或某次提交 / 修订改动的一个文件）。
+#[derive(Debug, Clone, JsObject)]
+pub struct VcsChange {
+    /// 文件绝对路径（按绑定的根目录拼出；已删除的文件同样给出原路径）。
+    pub path: String,
+    /// 文件名。
+    pub name: String,
+    /// 相对绑定根目录的展示路径（反斜杠分隔）。
+    pub relative_path: String,
+    /// 重命名 / 复制前的相对路径（没有为空）。
+    pub old_relative_path: String,
+    /// 重命名 / 复制前的绝对路径（没有为空，供 diff 取旧路径）。
+    pub old_path: String,
+    /// 小写后缀（不带点）。
+    pub ext: String,
+    /// 归一化状态码：`M` 修改 / `A` 新增 / `D` 删除 / `R` 重命名 / `C` 复制 /
+    /// `?` 未跟踪 / `U` 冲突 / `!` 缺失 …
+    pub status: String,
+    /// 状态中文说明（修改 / 新增 / 删除 / 重命名 / 未跟踪 / 冲突 …）。
+    pub status_text: String,
+    /// 所属分组 id。
+    pub group_id: String,
+    /// 所属分组名。
+    pub group_name: String,
+    /// 命中的固定文件夹路径。
+    pub root_path: String,
+    /// 固定文件夹展示名。
+    pub root_name: String,
+    /// `git` / `svn`。
+    pub repo_kind: String,
+    /// 版本库根目录。
+    pub repo_root: String,
+    /// 所属提交 / 修订号（工作区变更为空串）。
+    pub commit_id: String,
+}
+
+/// 工作区编辑状态（`git status` / `svn status`）的结果集。
+#[derive(Debug, Clone, JsObject)]
+pub struct VcsStatusResult {
+    /// 有改动的文件。
+    pub changes: Vec<VcsChange>,
+    /// 本次扫描到的版本库。
+    pub repos: Vec<VcsRepoInfo>,
+    /// 耗时（毫秒）。
+    pub elapsed_ms: u64,
+    /// 非致命告警（非版本库目录、命令失败等）。
+    pub warnings: Vec<String>,
+    /// 实际执行的命令行（便于排查）。
+    pub command: String,
+}
+
+/// 一条提交（git commit / svn revision）及其改动的文件。
+#[derive(Debug, Clone, JsObject)]
+pub struct VcsCommit {
+    /// 完整 hash（git）或修订号（svn）。
+    pub id: String,
+    /// 短 hash 或修订号（展示用）。
+    pub short_id: String,
+    /// 作者。
+    pub author: String,
+    /// 提交时间（Unix 秒）。
+    pub timestamp: i64,
+    /// 提交说明（git 取标题行，svn 取完整消息）。
+    pub message: String,
+    /// 该次提交改动的文件。
+    pub files: Vec<VcsChange>,
+}
+
+/// 历史修改记录的结果集。
+#[derive(Debug, Clone, JsObject)]
+pub struct VcsHistoryResult {
+    /// 提交列表（新的在前）。
+    pub commits: Vec<VcsCommit>,
+    /// 本次扫描到的版本库。
+    pub repos: Vec<VcsRepoInfo>,
+    /// 耗时（毫秒）。
+    pub elapsed_ms: u64,
+    /// 非致命告警。
+    pub warnings: Vec<String>,
+    /// 实际执行的命令行。
+    pub command: String,
+    /// 是否因单次提交的文件数上限被截断。
+    pub truncated: bool,
+}
+
+/// 单个文件的预览结果（单击搜索结果后右侧展示）。
+#[derive(Debug, Clone, JsObject)]
+pub struct FilePreview {
+    /// 文件绝对路径。
+    pub path: String,
+    /// 文件名。
+    pub name: String,
+    /// 小写后缀（不带点）。
+    pub ext: String,
+    /// 字节数。
+    pub size: u64,
+    /// 修改时间（Unix 秒）。
+    pub modified: u64,
+    /// 预览类型：`text` 文本 / `image` 图片 / `binary` 二进制 / `empty` 空文件 /
+    /// `missing` 不存在或无法读取 / `directory` 文件夹。
+    pub kind: String,
+    /// 编辑器语言提示（后缀或文件名）。
+    pub language: String,
+    /// 文本内容（仅 `kind = "text"` 时有值，换行已统一为 `\n`）。
+    pub text: String,
+    /// 文本是否因字节数 / 行数上限被截断。
+    pub truncated: bool,
+    /// `text` 里显示的行数。
+    pub lines: u32,
+    /// 图片的 `data:` URL（仅 `kind = "image"` 且未超过大小上限时有值）。
+    pub data_url: String,
+    /// 补充说明（空文件 / 二进制 / 截断 / 读取失败原因）。
+    pub message: String,
+}
+
+/// 单个文件的 diff 结果。
+#[derive(Debug, Clone, JsObject)]
+pub struct VcsDiffResult {
+    /// unified diff 文本（已裁掉过长内容）。
+    pub text: String,
+    /// 是否为二进制文件（无法以文本 diff 展示）。
+    pub binary: bool,
+    /// 是否没有任何差异（例如仅属性变化、重命名未改内容等）。
+    pub empty: bool,
+    /// 是否因过长被截断。
+    pub truncated: bool,
+    /// 补充说明（空 diff 的原因、错误提示等）。
+    pub message: String,
+    /// 实际执行的命令行。
     pub command: String,
 }

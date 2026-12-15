@@ -1,7 +1,7 @@
 // 分组聚合的纯函数测试：`nsh test` 会跑它。
 import { expect, test } from "nsh/test";
 
-import { buildSections, fromTextHits, type Row } from "./results";
+import { buildSearchTree, buildSections, fromTextHits, type Row } from "./results";
 
 const hits = [
   {
@@ -73,4 +73,30 @@ test("按单个文件聚合多条匹配行", () => {
   expect(main!.rows.length).toBe(2);
   expect(main!.rows[0].line).toBe(12);
   expect(main!.rows[1].line).toBe(30);
+});
+
+
+test("树状展示：根目录 → 子目录 → 文件 → 文本命中行", () => {
+  const tree = buildSearchTree(rows());
+  // 两个根目录排在最前（depth 0，无前缀）。
+  const roots = tree.filter((r) => r.kind === "root");
+  expect(roots.map((r) => r.label)).toEqual(["api", "scripts"]);
+  expect(roots[0].prefix).toBe("");
+  expect(roots[0].count).toBe(2);
+
+  const src = tree.find((r) => r.kind === "dir" && r.label === "src");
+  expect(!!src).toBe(true);
+  expect(src!.depth).toBe(1);
+  expect(src!.prefix).toBe("└─ ");
+
+  const file = tree.find((r) => r.kind === "file" && r.label === "main.rs");
+  expect(!!file).toBe(true);
+  expect(file!.hasChildren).toBe(true);
+  expect(file!.count).toBe(2);
+  expect(tree.filter((r) => r.kind === "hit").length).toBe(3);
+
+  // 折叠根节点后其下内容全部隐藏。
+  const collapsed = buildSearchTree(rows(), { [roots[0].key]: true });
+  expect(collapsed.some((r) => r.label === "src")).toBe(false);
+  expect(collapsed.some((r) => r.label === "deploy.ps1")).toBe(true);
 });

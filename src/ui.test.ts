@@ -1,7 +1,7 @@
 // 树状前缀：`├─` / `└─` / `│` 的拼装（左栏与层级选择框共用）。
 import { expect, test } from "nsh/test";
 
-import { treePrefixes } from "./ui";
+import { pathTail, treePrefixes } from "./ui";
 
 test("顶层不画连接线", () => {
   const items = [
@@ -55,4 +55,10 @@ test("最后一个父级的子级不再画竖线", () => {
 
 test("空列表返回空数组", () => {
   expect(treePrefixes([], () => 0)).toEqual([]);
+});
+
+test("pathTail 只留末两级目录，盘符不算一级", () => {
+  expect(pathTail("C:\\Users\\me\\dev\\repo\\src", 2)).toBe("…\\repo\\src");
+  expect(pathTail("D:\\only\\two", 2)).toBe("D:\\only\\two");
+  expect(pathTail("C:/a/b/c")).toBe("…\\b\\c");
 });

@@ -16,9 +16,9 @@ export type TestApp = Awaited<ReturnType<typeof open>>;
 /** 起应用并等配置读完（分组卡片渲染出来）。路径按本模块所在目录解析。 */
 export async function boot(): Promise<TestApp> {
   const app = await open("../App.tsx", DESKTOP);
-  // 分组 chip（● 默认）只在配置读完后才渲染；头部计数在配置到达前就是 0，不能当信号。
+  // 分组列表头部（「分组 · N 个固定文件夹」）只在配置读完后才渲染；不能拿头部计数当信号（配置到达前是 0）。
   await app.waitUntil(
-    () => app.texts().some((t) => t.startsWith("● ") || t.startsWith("○ ")),
+    () => app.texts().includes("分组") && app.texts().some((t) => t.includes("个固定文件夹")),
     { timeout: 15000 },
   );
   return app;
@@ -87,6 +87,8 @@ export async function ensureExtBound(app: TestApp) {
 
 /** 搜出 Cargo.toml。 */
 export async function findCargo(app: TestApp) {
+  // 默认停在「变更工作区」，搜文件名前先切到文件名模式。
+  await app.press("文件名");
   await app.type("id:search-input", "Cargo");
   await app.press("id:search-button");
   await app.waitUntil(() => app.texts().join("\n").includes("Cargo.toml"), { timeout: 20000 });

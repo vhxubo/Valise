@@ -1,0 +1,187 @@
+// 变更模式纯函数单测：筛选、分组、diff 行分类与统计。
+import { expect, test } from "nsh/test";
+
+import {
+  buildChangeSections,
+  buildChangeTree,
+  classifyDiffLine,
+  diffStats,
+  filterChanges,
+  filterCommits,
+  formatTimestamp,
+  parseDiffLines,
+  statusSummary,
+} from "./vcs";
+
+const change = (over: Record<string, unknown> = {}) => ({
+  path: "C:\\repo\\src\\a.ts",
+  name: "a.ts",
+  relativePath: "src\\a.ts",
+  oldRelativePath: "",
+  oldPath: "",
+  ext: "ts",
+  status: "M",
+  statusText: "修改",
+  groupId: "default",
+  groupName: "默认",
+  rootPath: "C:\\repo",
+  rootName: "repo",
+  repoKind: "git",
+  repoRoot: "C:\\repo",
+  commitId: "",
+  ...over,
+});
+
+test("工作区变更按根目录分组并按关键词筛选", () => {
+  const list = [
+    change(),
+    change({ name: "b.rs", relativePath: "src\\b.rs", path: "C:\\repo\\src\\b.rs", status: "A", statusText: "新增" }),
+    change({ name: "c.md", relativePath: "docs\\c.md", path: "C:\\other\\docs\\c.md", rootPath: "C:\\other", rootName: "other", groupId: "g2", repoKind: "svn" }),
+  ];
+  const sections = buildChangeSections(list, "");
+  expect(sections.length).toBe(2);
+  expect(sections[0].title).toBe("repo");
+  expect(sections[0].subtitle).toBe("默认 · git");
+  expect(sections[0].count).toBe(2);
+  expect(sections[1].repoKind).toBe("svn");
+
+  const filtered = buildChangeSections(list, "b.rs");
+  expect(filtered.length).toBe(1);
+  expect(filtered[0].changes[0].name).toBe("b.rs");
+
+  // 匹配旧路径（重命名前的名字）
+  const renamed = [change({ name: "new.ts", relativePath: "new.ts", oldRelativePath: "old.ts", status: "R" })];
+  expect(buildChangeSections(renamed, "old.ts").length).toBe(1);
+  expect(buildChangeSections(list, "不存在").length).toBe(0);
+});
+
+test("工作区状态反选：默认全选，排除指定状态后隐藏对应文件", () => {
+  const list = [
+    change({ status: "M" }),
+    change({ name: "b.rs", relativePath: "src\\b.rs", path: "C:\\repo\\src\\b.rs", status: "A", statusText: "新增" }),
+    change({ name: "c.txt", relativePath: "c.txt", path: "C:\\repo\\c.txt", status: "?", statusText: "未跟踪" }),
+    change({ name: "d.txt", relativePath: "d.txt", path: "C:\\repo\\d.txt", status: "!", statusText: "缺失" }),
+  ];
+  // 默认（空排除列表）= 全选
+  expect(filterChanges(list, "").length).toBe(4);
+  // 反选「修改」：只剩新增 / 未跟踪 / 缺失
+  const noM = filterChanges(list, "", ["M"]);
+  expect(noM.map((c) => c.name).join(",")).toBe("b.rs,c.txt,d.txt");
+  // 多个状态同时反选
+  const noMA = filterChanges(list, "", ["M", "A"]);
+  expect(noMA.map((c) => c.name).join(",")).toBe("c.txt,d.txt");
+  // 全部反选 → 空列表
+  expect(filterChanges(list, "", ["M", "A", "?", "!"]).length).toBe(0);
+  // 与关键词筛选叠加生效
+  expect(filterChanges(list, "b.rs", ["M"]).map((c) => c.name).join(",")).toBe("b.rs");
+  expect(filterChanges(list, "b.rs", ["A"]).length).toBe(0);
+  // 分组视图同样遵循状态反选
+  const sections = buildChangeSections(list, "", ["M", "!"]);
+  expect(sections.length).toBe(1);
+  expect(sections[0].changes.map((c) => c.status).join(",")).toBe("A,?");
+});
+
+test("历史筛选：命中提交信息保留整条，否则只留匹配的文件", () => {
+  const commits = [
+    {
+      id: "aaaa1111",
+      shortId: "aaaa111",
+      author: "alice",
+      timestamp: 1797311375,
+      message: "feat: 新增变更视图",
+      files: [change({ commitId: "aaaa1111" }), change({ commitId: "aaaa1111", name: "b.rs", relativePath: "src\\b.rs" })],
+    },
+    {
+      id: "bbbb2222",
+      shortId: "bbbb222",
+      author: "bob",
+      timestamp: 1797311000,
+      message: "fix: 修正路径",
+      files: [change({ commitId: "bbbb2222", name: "c.md", relativePath: "docs\\c.md" })],
+    },
+  ];
+  expect(filterCommits(commits, "").length).toBe(2);
+  expect(filterCommits(commits, "alice").length).toBe(1);
+  expect(filterCommits(commits, "alice")[0].files.length).toBe(2);
+  expect(filterCommits(commits, "bbbb222").length).toBe(1);
+
+  const byFile = filterCommits(commits, "b.rs");
+  expect(byFile.length).toBe(1);
+  expect(byFile[0].files.length).toBe(1);
+  expect(byFile[0].files[0].name).toBe("b.rs");
+
+  expect(filterCommits(commits, "zzz").length).toBe(0);
+});
+
+test("diff 行分类与新增删除统计", () => {
+  const text = [
+    "diff --git a/a.ts b/a.ts",
+    "index 111..222 100644",
+    "--- a/a.ts",
+    "+++ b/a.ts",
+    "@@ -1,2 +1,2 @@",
+    " const x = 1;",
+    "-const y = 2;",
+    "+const y = 3;",
+    "\\ No newline at end of file",
+    "",
+  ].join("\n");
+  const lines = parseDiffLines(text);
+  expect(lines.length).toBe(9);
+  expect(lines[0].kind).toBe("meta");
+  expect(lines[4].kind).toBe("hunk");
+  expect(lines[5].kind).toBe("ctx");
+  expect(lines[6].kind).toBe("del");
+  expect(lines[7].kind).toBe("add");
+  expect(lines[8].kind).toBe("meta");
+  expect(diffStats(text)).toEqual({ add: 1, del: 1 });
+
+  // svn 风格头部
+  expect(classifyDiffLine("Index: a.txt")).toBe("meta");
+  expect(classifyDiffLine("===================================================================")).toBe("meta");
+  expect(classifyDiffLine("+added")).toBe("add");
+  expect(parseDiffLines("").length).toBe(0);
+});
+
+test("状态汇总与时间格式化", () => {
+  const sum = statusSummary([
+    change({ status: "M" }),
+    change({ status: "M" }),
+    change({ status: "?" }),
+    change({ status: "A" }),
+  ]);
+  expect(sum.map((s) => `${s.status}:${s.count}`).join(",")).toBe("M:2,A:1,?:1");
+  expect(formatTimestamp(0)).toBe("");
+  const ts = Math.floor(new Date(2026, 11, 15, 9, 5).getTime() / 1000);
+  expect(formatTimestamp(ts)).toBe("2026-12-15 09:05");
+});
+
+
+test("变更文件树：目录层级、树状前缀与折叠", () => {
+  const list = [
+    change(),
+    change({ name: "b.rs", relativePath: "src\\b.rs", path: "C:////repo////src////b.rs" }),
+    change({ name: "c.md", relativePath: "docs\\c.md", path: "C:////repo////docs////c.md" }),
+  ];
+  const tree = buildChangeTree(list, {}, "s");
+  // 目录在前且按名称排序；顶层从 depth 1 开始（section / 提交卡片是根）。
+  expect(tree[0].kind).toBe("dir");
+  expect(tree[0].label).toBe("docs");
+  expect(tree[0].depth).toBe(1);
+  expect(tree[0].prefix).toBe("├─ ");
+  expect(tree[0].count).toBe(1);
+  // docs 下的 c.md 延续竖线。
+  const c = tree.find((r) => r.label === "c.md");
+  expect(c!.depth).toBe(2);
+  expect(c!.prefix).toBe("│  └─ ");
+
+  // 折叠 docs 目录后只隐藏它的子文件，src 下的文件不受影响。
+  const docs = tree.find((r) => r.label === "docs")!;
+  const folded = buildChangeTree(list, { [docs.key]: true }, "s");
+  expect(folded.some((r) => r.label === "c.md")).toBe(false);
+  expect(folded.some((r) => r.label === "a.ts")).toBe(true);
+
+  // 不同 scope 的折叠键互不影响。
+  const other = buildChangeTree(list, { [docs.key]: true }, "other");
+  expect(other.some((r) => r.label === "c.md")).toBe(true);
+});

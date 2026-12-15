@@ -40,6 +40,14 @@ export function shortPath(p: string, max = 46): string {
   return `${p.slice(0, 12)}…${p.slice(p.length - (max - 14))}`;
 }
 
+/** 只保留路径最后 `levels` 级目录（盘符不算一级），前面用 `…\` 省略：窄侧栏里优先看到末两级。 */
+export function pathTail(p: string, levels = 2): string {
+  const normalized = p.replace(/\//g, "\\");
+  const parts = normalized.replace(/^[A-Za-z]:/, "").split("\\").filter((x) => x.length > 0);
+  if (parts.length <= levels) return normalized;
+  return `…\\${parts.slice(-levels).join("\\")}`;
+}
+
 /**
  * 按前序深度列表算出「树状前缀」。
  *

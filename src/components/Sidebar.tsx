@@ -10,17 +10,22 @@ import {
   askText,
   bindPaths,
   clearFolderSelection,
+  collapseAllGroups,
+  collapsedGroups,
   config,
   copyPath,
   createGroup,
   deleteGroup,
   dragBind,
   dragGroup,
+  expandAllGroups,
   folderTotal,
   folderTreeRows,
+  isAllGroups,
   moveFolder,
   openInPowerShell,
   openPath,
+  pickFoldersInto,
   removeFolder,
   renameFolder,
   renameGroup,
@@ -29,34 +34,20 @@ import {
   selectedFolderIds,
   showSettings,
   toggleGroupActive,
+  toggleGroupCollapsed,
   tools,
   type FolderTreeRow,
 } from "../store";
-import { cls, isDoubleClick, shortPath } from "../ui";
+import { cls, isDoubleClick, pathTail } from "../ui";
 
-const POPUP = "min-w-56 rounded-lg border border-border bg-popover p-1 shadow-xl";
+const POPUP = "min-w-52 rounded-lg border border-border bg-popover p-1 shadow-xl";
 const ITEM =
-  "rounded-md px-3 py-1.5 text-sm text-popover-foreground hover:bg-accent focus:bg-accent active:bg-accent/70";
+  "rounded-md px-2.5 py-1 text-[12px] text-popover-foreground hover:bg-accent focus:bg-accent active:bg-accent/70";
 const ITEM_DANGER =
-  "rounded-md px-3 py-1.5 text-sm text-destructive hover:bg-destructive/10 focus:bg-destructive/10";
-
-/** 仓库类型徽标的配色：git 用暖色、svn 用主色，其余走中性灰。 */
-function kindTone(kind: string): string {
-  const k = kind.toLowerCase();
-  if (k === "git") return "bg-warning/15";
-  if (k === "svn") return "bg-primary/10";
-  return "bg-muted";
-}
-
-function kindText(kind: string): string {
-  const k = kind.toLowerCase();
-  if (k === "git") return "text-warning";
-  if (k === "svn") return "text-primary";
-  return "text-muted-foreground";
-}
+  "rounded-md px-2.5 py-1 text-[12px] text-destructive hover:bg-destructive/10 focus:bg-destructive/10";
 
 function MenuLabel(props: { text: string }) {
-  return <Text class="text-sm">{props.text}</Text>;
+  return <Text class="text-[12px]">{props.text}</Text>;
 }
 
 /** 攒一个「等菜单关完再做」的动作。 */
@@ -91,7 +82,7 @@ function ToolPill(props: { name: string; ok: () => boolean; tip: () => string })
     <View
       tooltip={props.tip()}
       class={cls(
-        "rounded-md px-1.5 py-0.5",
+        "rounded px-1 py-px",
         props.ok() ? "bg-success/10" : "bg-destructive/10",
       )}
     >
@@ -108,6 +99,14 @@ function FolderRow(props: { row: () => FolderTreeRow; group: () => Group }) {
   const f = () => r().folder;
   const g = props.group;
   const picked = () => selectedFolderIds().includes(f().id);
+  // 路径默认收起；悬浮只露末两级，装不下时才用 tooltip 补完整路径。
+  const hovered = signal(false);
+  const pathBoxWidth = signal(0);
+  const shownPath = () => (f().exists ? pathTail(f().path, 2) : "路径不存在");
+  // 装不下时 tooltip 给完整路径，并单独点出末两级。
+  const fullTip = () => `${f().path}\n末两级：${pathTail(f().path, 2).replace(/^…\\/, "")}`;
+  // 10px 字约 5.6px/字符；比容器宽就认为溢出。
+  const overflow = () => pathBoxWidth() > 0 && shownPath().length * 5.6 > pathBoxWidth() - 2;
   // 菜单项要弹对话框时先存起来，等菜单真正关完（onClose）再弹：
   // 在 onSelect 里直接弹会打断关闭流程，菜单会卡在打开态，之后右键就失效。
   const later = useLater();
@@ -118,8 +117,11 @@ function FolderRow(props: { row: () => FolderTreeRow; group: () => Group }) {
       trigger={
         <View
           testID={`folder-${f().name}`}
+          tooltip={!f().exists ? "路径不存在" : hovered() && overflow() ? fullTip() : undefined}
+          onMouseEnter={() => hovered.set(true)}
+          onMouseLeave={() => hovered.set(false)}
           class={cls(
-            "flex-row items-center gap-1.5 rounded-lg border px-1.5 py-1.5",
+            "flex-row items-center gap-1 rounded-md border px-1 py-[3px]",
             picked() ? "border-primary/40 bg-primary/10" : "border-transparent hover:bg-accent/70",
           )}
           onPress={(e) => {
@@ -133,36 +135,33 @@ function FolderRow(props: { row: () => FolderTreeRow; group: () => Group }) {
         >
           <View
             class={cls(
-              "size-4 shrink-0 items-center justify-center rounded border",
+              "size-3.5 shrink-0 items-center justify-center rounded-[3px] border",
               picked() ? "border-primary bg-primary" : "border-input bg-card",
             )}
           >
-            {picked() ? <Text class="text-[10px] font-bold text-primary-foreground">✓</Text> : null}
+            {picked() ? <Text class="text-[9px] font-bold text-primary-foreground">✓</Text> : null}
           </View>
           {r().prefix ? (
-            <Text class="shrink-0 font-mono text-[11px] text-muted-foreground/70">{r().prefix}</Text>
+            <Text class="shrink-0 font-mono text-[10px] text-muted-foreground/60">{r().prefix}</Text>
           ) : null}
-          <View class="flex-1 gap-0.5" style={{ minWidth: 0 }}>
-            <View class="flex-row items-center gap-1.5" style={{ minWidth: 0 }}>
-              {f().repoKind ? (
-                <View class={cls("shrink-0 rounded px-1 py-px", kindTone(f().repoKind))}>
-                  <Text class={cls("text-[9px] font-semibold uppercase", kindText(f().repoKind))}>
-                    {f().repoKind}
-                  </Text>
-                </View>
-              ) : null}
-              <View class="flex-1" style={{ minWidth: 0 }}>
-                <Text class="text-[13px] font-medium text-foreground truncate">{f().name}</Text>
-              </View>
-            </View>
-            <Text
-              class={cls(
-                "text-[11px] truncate",
-                f().exists ? "text-muted-foreground" : "text-destructive",
-              )}
-            >
-              {f().exists ? shortPath(f().path, 40) : "路径不存在"}
-            </Text>
+          <View class="shrink" style={{ minWidth: 0 }}>
+            <Text class="text-[12px] font-medium text-foreground truncate">{f().name}</Text>
+          </View>
+          <View
+            class="flex-1"
+            style={{ minWidth: 0 }}
+            onLayout={(e) => pathBoxWidth.set(e.bounds.size.width)}
+          >
+            {hovered() ? (
+              <Text
+                class={cls(
+                  "text-[10px] truncate",
+                  f().exists ? "text-muted-foreground" : "text-destructive",
+                )}
+              >
+                {shownPath()}
+              </Text>
+            ) : null}
           </View>
         </View>
       }
@@ -216,9 +215,11 @@ function FolderRow(props: { row: () => FolderTreeRow; group: () => Group }) {
   );
 }
 
-/** 一个分组卡片：标题 + 文件夹列表 + 拖入绑定。 */
+/** 一个分组卡片：标题 + 文件夹列表 + 拖入绑定；标题可点击折叠 / 展开。 */
 function GroupCard(props: { group: () => Group }) {
   const g = props.group;
+  const open = () => !collapsedGroups()[g().id];
+  const active = () => (config()?.activeGroups ?? []).includes(g().id);
   const hovered = () => dragGroup() === g().id;
   // 受控：菜单项执行完（尤其是弹过输入框）后，非受控实例会卡在关闭态，
   // 表现为「同一个分组卡片再也右键不出菜单」。
@@ -227,7 +228,8 @@ function GroupCard(props: { group: () => Group }) {
   return (
     <View
       class={cls(
-        "gap-0.5 rounded-xl border p-2",
+        "gap-0 rounded-lg border",
+        open() ? "p-1" : "p-0.5",
         hovered() ? "border-primary bg-primary/5" : "border-sidebar-border bg-card",
       )}
       onFileDragEnter={() => dragGroup.set(g().id)}
@@ -247,21 +249,64 @@ function GroupCard(props: { group: () => Group }) {
         trigger={
           <View
             testID={`group-${g().id}`}
-            class="flex-row items-center gap-2 rounded-lg px-1.5 py-1.5 hover:bg-accent/60"
+            class="flex-row items-center gap-0.5 rounded-md px-1 py-[3px] hover:bg-accent/60"
           >
-            <Text class="text-[13px] font-semibold text-foreground truncate">{g().name}</Text>
-            <View class="rounded-full bg-muted px-2 py-0.5">
-              <Text class="text-[10px] font-medium text-muted-foreground">{g().folders.length}</Text>
+            {/* 生效范围开关：● 生效 / ○ 未生效，点击切换（原「生效范围」区块已并入分组名） */}
+            <View
+              testID={`group-active-${g().id}`}
+              tooltip={active() ? "生效中，点击移出生效范围" : "未生效，点击加入生效范围"}
+              class="shrink-0 rounded-full px-0.5 hover:bg-accent"
+              onPress={() => toggleGroupActive(g().id)}
+            >
+              <Text class={cls("text-[11px] leading-none", active() ? "text-primary" : "text-muted-foreground/60")}>
+                {active() ? "●" : "○"}
+              </Text>
             </View>
-            <View class="flex-1" />
+            <View
+              testID={`group-toggle-${g().id}`}
+              tooltip={open() ? "点击折叠分组" : "点击展开分组"}
+              class="flex-1 flex-row items-center gap-1"
+              style={{ minWidth: 0 }}
+              onPress={() => toggleGroupCollapsed(g().id)}
+            >
+              <Text class="w-3 shrink-0 text-[11px] leading-none text-muted-foreground">
+                {open() ? "▾" : "▸"}
+              </Text>
+              <Text
+                class={cls(
+                  "text-[12px] font-semibold truncate",
+                  active() ? "text-foreground" : "text-muted-foreground",
+                )}
+              >
+                {g().name}
+              </Text>
+              <View class="shrink-0 rounded-full bg-muted px-1.5 py-px">
+                <Text class="text-[9px] font-medium leading-none text-muted-foreground">{g().folders.length}</Text>
+              </View>
+            </View>
             {hovered() ? (
-              <Text class="text-[10px] font-medium text-primary">松开绑定</Text>
-            ) : null}
+              <Text class="shrink-0 text-[10px] font-medium text-primary">松开绑定</Text>
+            ) : (
+              <View
+                testID={`group-pick-${g().id}`}
+                tooltip="打开文件夹选择器加入本组"
+                class="shrink-0 rounded border border-sidebar-border bg-card px-1 py-px hover:border-primary/40 hover:bg-primary/10 active:bg-primary/15"
+                onPress={() => pickFoldersInto(g().id)}
+              >
+                <Text class="text-[12px] font-medium leading-none text-primary">+</Text>
+              </View>
+            )}
           </View>
         }
       >
+        <MenuItem class={ITEM} onSelect={() => toggleGroupCollapsed(g().id)}>
+          <MenuLabel text={open() ? "折叠分组" : "展开分组"} />
+        </MenuItem>
         <MenuItem class={ITEM} onSelect={() => toggleGroupActive(g().id)}>
-          <MenuLabel text="切换为搜索范围" />
+          <MenuLabel text={active() ? "移出生效范围" : "加入生效范围"} />
+        </MenuItem>
+        <MenuItem class={ITEM} onSelect={() => pickFoldersInto(g().id)}>
+          <MenuLabel text="选择文件夹…" />
         </MenuItem>
         <MenuItem
           class={ITEM}
@@ -311,12 +356,20 @@ function GroupCard(props: { group: () => Group }) {
         </Each>
       </ContextMenu>
 
-      <Each of={folderTreeRows(g())}>{(row) => <FolderRow row={row} group={g} />}</Each>
+      {open() ? (
+        <>
+          <Each of={folderTreeRows(g())}>{(row) => <FolderRow row={row} group={g} />}</Each>
 
-      {g().folders.length === 0 ? (
-        <View class="mx-0.5 mb-0.5 items-center justify-center rounded-lg border border-dashed border-sidebar-border py-3">
-          <Text class="text-[11px] text-muted-foreground">拖一个文件夹到这里绑定</Text>
-        </View>
+          {g().folders.length === 0 ? (
+            <View
+              testID={`group-empty-${g().id}`}
+              class="mx-0.5 mb-0.5 items-center justify-center rounded-md border border-dashed border-sidebar-border py-1.5 hover:border-primary/40 hover:bg-primary/5 active:bg-primary/10"
+              onPress={() => pickFoldersInto(g().id)}
+            >
+              <Text class="text-[10px] text-muted-foreground">点击选择文件夹，或拖入这里</Text>
+            </View>
+          ) : null}
+        </>
       ) : null}
     </View>
   );
@@ -324,6 +377,8 @@ function GroupCard(props: { group: () => Group }) {
 
 export function Sidebar() {
   const groups = () => config()?.groups ?? [];
+  const allCollapsed = () =>
+    groups().length > 0 && groups().every((g) => !!collapsedGroups()[g.id]);
   const creating = signal(false);
   const draft = signal("");
 
@@ -333,16 +388,141 @@ export function Sidebar() {
   };
 
   return (
-    <View class="border-r border-sidebar-border bg-sidebar" style={{ width: 304, flexShrink: 0 }}>
-      {/* 品牌区 */}
-      <View class="flex-row items-center gap-2.5 border-b border-sidebar-border px-4 py-3">
-        <View class="size-8 shrink-0 items-center justify-center rounded-lg bg-primary">
-          <Text class="text-[12px] font-bold text-primary-foreground">FQ</Text>
+    <View
+      testID="sidebar"
+      class="border-r border-sidebar-border bg-sidebar"
+      style={{ flex: 1, minWidth: 0, minHeight: 0 }}
+    >
+      {/* 分组列表头部：总数 + 全部生效 + 全部折叠 / 展开（原「生效范围」「文件夹范围」区块已移除） */}
+      {config() ? (
+        <View class="flex-row items-center gap-0.5 px-2 pb-1 pt-1.5">
+        <Text class="text-[11px] font-medium text-muted-foreground">分组</Text>
+        <Text class="text-[11px] text-muted-foreground">·</Text>
+        <Text class="text-[11px] text-muted-foreground">{folderTotal()} 个固定文件夹</Text>
+        <View class="flex-1" />
+        {isAllGroups() ? null : (
+          <View
+            testID="groups-activate-all"
+            class="rounded px-1 py-0.5 hover:bg-accent active:bg-accent/70"
+            onPress={() => activateAllGroups()}
+          >
+            <Text class="text-[11px] font-medium text-primary">全部生效</Text>
+          </View>
+        )}
+        <View
+          testID="groups-toggle-all"
+          class="rounded px-1 py-0.5 hover:bg-accent active:bg-accent/70"
+          onPress={() => {
+            if (allCollapsed()) expandAllGroups();
+            else collapseAllGroups(groups().map((g) => g.id));
+          }}
+        >
+          <Text class="text-[11px] font-medium text-primary">
+            {allCollapsed() ? "全部展开" : "全部折叠"}
+          </Text>
         </View>
-        <View class="flex-1 gap-0.5" style={{ minWidth: 0 }}>
-          <Text class="text-[14px] font-semibold text-foreground truncate">FolderQuickTool</Text>
-          <Text class="text-[11px] text-muted-foreground truncate">{folderTotal()} 个固定文件夹</Text>
         </View>
+      ) : null}
+
+      {/* 选中文件夹时的上下文提示条：只在有选择时出现，平时不占位 */}
+      {selectedFolderIds().length > 0 ? (
+        <View
+          testID="folder-selection-bar"
+          class="mx-2 mb-1 flex-row items-center gap-1 rounded border border-primary/30 bg-primary/10 px-1.5 py-0.5"
+        >
+          <Text class="text-[10px] font-medium text-primary">
+            已选 {selectedFolderIds().length} 个文件夹 · 只搜选中项
+          </Text>
+          <View class="flex-1" />
+          <View
+            class="rounded px-1 py-px hover:bg-primary/15 active:bg-primary/20"
+            onPress={() => clearFolderSelection()}
+          >
+            <Text class="text-[10px] font-medium text-primary">清空选择</Text>
+          </View>
+        </View>
+      ) : null}
+
+      {/* 分组列表 */}
+      <Scroll class="flex-1 px-2 pb-1">
+        <View class="gap-1">
+          <Each of={groups()}>{(g) => <GroupCard group={g} />}</Each>
+        </View>
+      </Scroll>
+
+      {/* 绑定区 */}
+      <View
+        testID="bind-zone"
+        tooltip="打开系统文件夹选择器 · 支持多选"
+        class={cls(
+          "mx-2 mb-1.5 flex-row items-center gap-1.5 rounded-lg border border-dashed px-2 py-1 hover:border-primary/40 hover:bg-accent/40",
+          dragBind() ? "border-primary bg-primary/10" : "border-border bg-card",
+        )}
+        onPress={() => {
+          const cfg = config();
+          const target = cfg?.activeGroups[0] ?? cfg?.groups[0]?.id ?? "default";
+          pickFoldersInto(target);
+        }}
+        onFileDragEnter={() => dragBind.set(true)}
+        onFileDragLeave={() => dragBind.set(false)}
+        onFileDrop={(e) => {
+          dragBind.set(false);
+          const cfg = config();
+          const target = cfg?.activeGroups[0] ?? cfg?.groups[0]?.id ?? "default";
+          bindPaths(e.uris, target);
+        }}
+      >
+        <View
+          class={cls(
+            "size-4 shrink-0 items-center justify-center rounded",
+            dragBind() ? "bg-primary/15" : "bg-muted",
+          )}
+        >
+          <Text class={cls("text-[11px] font-semibold leading-none", dragBind() ? "text-primary" : "text-muted-foreground")}>
+            +
+          </Text>
+        </View>
+        <Text
+          class={cls(
+            "flex-1 text-[11px] font-medium truncate",
+            dragBind() ? "text-primary" : "text-foreground",
+          )}
+          style={{ minWidth: 0 }}
+        >
+          {dragBind() ? "松开即绑定到生效分组" : "点击选择，或拖入文件夹"}
+        </Text>
+        <Text class="shrink-0 text-[10px] text-muted-foreground">支持多选</Text>
+      </View>
+
+      {/* 底部操作 */}
+      <View class="flex-row items-center gap-0.5 border-t border-sidebar-border px-2 py-1">
+        {creating() ? (
+          <View class="flex-1 flex-row items-center gap-1">
+            <Input
+              class="h-7 flex-1 rounded-md border border-input bg-background px-2 text-[12px] text-foreground"
+              value={draft()}
+              placeholder="分组名"
+              autoFocus
+              onChange={(e) => draft.set(e.value)}
+              onSubmit={() => {
+                const name = draft().trim();
+                if (name) createGroup(name);
+                cancelCreate();
+              }}
+            />
+            <View class="rounded px-1.5 py-1 hover:bg-accent" onPress={cancelCreate}>
+              <Text class="text-[11px] text-muted-foreground">取消</Text>
+            </View>
+          </View>
+        ) : (
+          <View
+            class="flex-row items-center rounded px-1.5 py-1 hover:bg-primary/10 active:bg-primary/15"
+            onPress={() => creating.set(true)}
+          >
+            <Text class="text-[12px] font-medium text-primary">+ 新建分组</Text>
+          </View>
+        )}
+        <View class="flex-1" />
         <View class="flex-row items-center gap-1">
           <ToolPill
             name="fd"
@@ -355,136 +535,8 @@ export function Sidebar() {
             tip={() => (tools()?.rg.available ? `rg ${tools()?.rg.version || ""}` : "未检测到 rg")}
           />
         </View>
-      </View>
-
-      {/* 生效范围 */}
-      <View class="gap-2 border-b border-sidebar-border px-4 py-3">
-        <View class="flex-row items-center">
-          <Text class="text-[11px] font-medium text-muted-foreground">生效范围</Text>
-          <View class="flex-1" />
-          <View class="rounded-md px-2 py-0.5 hover:bg-accent active:bg-accent/70" onPress={() => activateAllGroups()}>
-            <Text class="text-[11px] font-medium text-primary">全部</Text>
-          </View>
-        </View>
-        <View class="flex-row flex-wrap gap-1.5">
-          <Each of={groups()}>
-            {(g) => {
-              const on = () => (config()?.activeGroups ?? []).includes(g().id);
-              return (
-                <View
-                  class={cls(
-                    "flex-row items-center gap-1 rounded-full border px-2.5 py-1",
-                    on()
-                      ? "border-primary/30 bg-primary/10"
-                      : "border-sidebar-border bg-card hover:bg-accent/60",
-                  )}
-                  onPress={() => toggleGroupActive(g().id)}
-                >
-                  <Text
-                    class={cls(
-                      "text-[11px]",
-                      on() ? "font-medium text-primary" : "text-muted-foreground",
-                    )}
-                  >
-                    {on() ? "●" : "○"} {g().name}
-                  </Text>
-                </View>
-              );
-            }}
-          </Each>
-        </View>
-      </View>
-
-      {/* 文件夹选择：优先级高于分组生效范围 */}
-      <View class="gap-1 border-b border-sidebar-border px-4 py-3">
-        <View class="flex-row items-center">
-          <Text class="text-[11px] font-medium text-muted-foreground">文件夹范围</Text>
-          <View class="flex-1" />
-          {selectedFolderIds().length > 0 ? (
-            <View class="rounded-md px-2 py-0.5 hover:bg-accent active:bg-accent/70" onPress={() => clearFolderSelection()}>
-              <Text class="text-[11px] font-medium text-primary">清空选择</Text>
-            </View>
-          ) : null}
-        </View>
-        <Text class="text-[11px] leading-relaxed text-muted-foreground">
-          {selectedFolderIds().length > 0
-            ? `已选 ${selectedFolderIds().length} 个 · Ctrl 多选 · Shift 连选 · 再点一次取消`
-            : "单击选中后只搜选中项 · 双击打开 · 不选则按生效范围"}
-        </Text>
-      </View>
-
-      {/* 分组列表 */}
-      <Scroll class="flex-1 px-3 py-3">
-        <View class="gap-2">
-          <Each of={groups()}>{(g) => <GroupCard group={g} />}</Each>
-        </View>
-      </Scroll>
-
-      {/* 绑定区 */}
-      <View
-        testID="bind-zone"
-        class={cls(
-          "mx-3 mb-3 flex-row items-center gap-2.5 rounded-xl border border-dashed px-3 py-2.5",
-          dragBind() ? "border-primary bg-primary/10" : "border-border bg-card",
-        )}
-        onFileDragEnter={() => dragBind.set(true)}
-        onFileDragLeave={() => dragBind.set(false)}
-        onFileDrop={(e) => {
-          dragBind.set(false);
-          const cfg = config();
-          const target = cfg?.activeGroups[0] ?? cfg?.groups[0]?.id ?? "default";
-          bindPaths(e.uris, target);
-        }}
-      >
         <View
-          class={cls(
-            "size-8 shrink-0 items-center justify-center rounded-lg",
-            dragBind() ? "bg-primary/15" : "bg-muted",
-          )}
-        >
-          <Text class={cls("text-[14px] font-semibold", dragBind() ? "text-primary" : "text-muted-foreground")}>
-            +
-          </Text>
-        </View>
-        <View class="flex-1 gap-0.5" style={{ minWidth: 0 }}>
-          <Text class={cls("text-[12px] font-medium", dragBind() ? "text-primary" : "text-foreground")}>
-            {dragBind() ? "松开即绑定到生效分组" : "把文件夹拖到这里快速绑定"}
-          </Text>
-          <Text class="text-[10px] text-muted-foreground truncate">支持多个 · 非文件夹会被拒绝</Text>
-        </View>
-      </View>
-
-      {/* 底部操作 */}
-      <View class="flex-row items-center gap-1 border-t border-sidebar-border px-3 py-2">
-        {creating() ? (
-          <View class="flex-1 flex-row items-center gap-1">
-            <Input
-              class="h-8 flex-1 rounded-md border border-input bg-background px-2 text-[12px] text-foreground"
-              value={draft()}
-              placeholder="分组名"
-              autoFocus
-              onChange={(e) => draft.set(e.value)}
-              onSubmit={() => {
-                const name = draft().trim();
-                if (name) createGroup(name);
-                cancelCreate();
-              }}
-            />
-            <View class="rounded-md px-2 py-1.5 hover:bg-accent" onPress={cancelCreate}>
-              <Text class="text-[11px] text-muted-foreground">取消</Text>
-            </View>
-          </View>
-        ) : (
-          <View
-            class="flex-row items-center rounded-md px-2.5 py-1.5 hover:bg-primary/10 active:bg-primary/15"
-            onPress={() => creating.set(true)}
-          >
-            <Text class="text-[12px] font-medium text-primary">+ 新建分组</Text>
-          </View>
-        )}
-        <View class="flex-1" />
-        <View
-          class="flex-row items-center rounded-md px-2.5 py-1.5 hover:bg-accent active:bg-accent/70"
+          class="flex-row items-center rounded px-1.5 py-1 hover:bg-accent active:bg-accent/70"
           onPress={() => showSettings.set(true)}
         >
           <Text class="text-[12px] font-medium text-foreground">设置</Text>
