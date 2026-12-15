@@ -66,7 +66,7 @@ test("拖动侧栏分隔条调整宽度，并限制在最小 / 最大宽度之�
 test("侧栏开关与宽度写入 Storage，并在下次启动时恢复", async () => {
   const app = await open("../App.tsx", {
     ...DESKTOP,
-    storage: { "fqt.ui.v1": JSON.stringify({ sidebarOpen: false, sidebarWidth: 340 }) },
+    storage: { "valise.ui.v1": JSON.stringify({ sidebarOpen: false, sidebarWidth: 340 }) },
   });
   await app.waitUntil(
     () => app.accessibility("id:sidebar-toggle")?.label === "展开侧边栏",
@@ -85,10 +85,10 @@ test("侧栏开关与宽度写入 Storage，并在下次启动时恢复", async 
   await app.press("id:sidebar-toggle");
   await app.waitUntil(() => !sidebarShown(app), { timeout: 8000 });
   await app.waitUntil(() => {
-    const raw = app.storage()["fqt.ui.v1"];
+    const raw = app.storage()["valise.ui.v1"];
     return !!raw && raw.includes('"sidebarOpen":false');
   }, { timeout: 8000 });
-  expect(JSON.parse(app.storage()["fqt.ui.v1"])).toEqual({
+  expect(JSON.parse(app.storage()["valise.ui.v1"])).toEqual({
     sidebarOpen: false,
     sidebarWidth: 340,
     previewWidth: 520,
@@ -99,9 +99,9 @@ test("侧栏开关与宽度写入 Storage，并在下次启动时恢复", async 
 test("侧栏文件夹路径默认收起，悬浮该行才露出末两级", async () => {
   const app = await boot();
   await ensureExtBound(app);
-  const row = "id:folder-folderquicktool-native";
-  const fullPath = `${EXT_DIR}\\folderquicktool-native`;
-  const tail = "…\\ext\\folderquicktool-native";
+  const row = "id:folder-valise-native";
+  const fullPath = `${EXT_DIR}\\valise-native`;
+  const tail = "…\\ext\\valise-native";
 
   expect(app.shows(row)).toBe(true);
   expect(app.texts()).not.toContain(fullPath);

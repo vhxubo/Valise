@@ -1,11 +1,11 @@
 {
-  "name": "FolderQuickTool",
-  "id": "dev.folderquicktool.app",
+  "name": "Valise",
+  "id": "com.vhxubo.valise",
   "version": "1.0.0",
   "build": 1,
   "dependencies": {
-    "folderquicktool-native": {
-      "path": "ext/folderquicktool-native"
+    "valise-native": {
+      "path": "ext/valise-native"
     }
   },
   "theme": {

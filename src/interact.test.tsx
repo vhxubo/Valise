@@ -33,23 +33,23 @@ test("分组支持折叠与展开", async () => {
   await ensureExtBound(app);
   // 折叠默认分组：文件夹行收起，分组标题与计数仍在。
   await app.press("id:group-toggle-default");
-  await app.waitUntil(() => !app.texts().some((t) => t.includes("folderquicktool-native")), {
+  await app.waitUntil(() => !app.texts().some((t) => t.includes("valise-native")), {
     timeout: 8000,
   });
   expect(app.texts()).toContain("默认");
 
   // 再点一次展开，文件夹行回来。
   await app.press("id:group-toggle-default");
-  await app.waitUntil(() => app.texts().some((t) => t.includes("folderquicktool-native")), {
+  await app.waitUntil(() => app.texts().some((t) => t.includes("valise-native")), {
     timeout: 8000,
   });
 
   // 顶部「全部折叠」一键收起全部分组，按钮随之变为「全部展开」。
   await app.press("id:groups-toggle-all");
   await app.waitUntil(() => app.texts().includes("全部展开"), { timeout: 8000 });
-  expect(app.texts().some((t) => t.includes("folderquicktool-native"))).toBe(false);
+  expect(app.texts().some((t) => t.includes("valise-native"))).toBe(false);
   await app.press("id:groups-toggle-all");
-  await app.waitUntil(() => app.texts().some((t) => t.includes("folderquicktool-native")), {
+  await app.waitUntil(() => app.texts().some((t) => t.includes("valise-native")), {
     timeout: 8000,
   });
 });

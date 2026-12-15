@@ -321,7 +321,7 @@ mod tests {
     fn temp_dir() -> std::path::PathBuf {
         let n = SEQ.fetch_add(1, Ordering::SeqCst);
         let dir = std::env::temp_dir().join(format!(
-            "fqt-preview-test-{}-{}",
+            "valise-preview-test-{}-{}",
             std::process::id(),
             n
         ));

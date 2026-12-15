@@ -277,14 +277,14 @@ $("#footLeft").textContent = "文件类型 " + counts.files + " · 文件夹 " +
 
 // ---------- 主题 ----------
 (function(){
-  var saved = null; try { saved = localStorage.getItem("fqt.iconGallery.theme"); } catch(e){}
+  var saved = null; try { saved = localStorage.getItem("valise.iconGallery.theme"); } catch(e){}
   var dark = saved ? saved === "dark" : (window.matchMedia ? window.matchMedia("(prefers-color-scheme: dark)").matches : true);
   state.theme = dark ? "dark" : "light";
   document.documentElement.dataset.theme = state.theme;
   $("#themeBtn").addEventListener("click", function(){
     state.theme = state.theme === "dark" ? "light" : "dark";
     document.documentElement.dataset.theme = state.theme;
-    try { localStorage.setItem("fqt.iconGallery.theme", state.theme); } catch(e){}
+    try { localStorage.setItem("valise.iconGallery.theme", state.theme); } catch(e){}
     if (typeof render === "function") render();
     if (openedItem) openModal(openedItem);
   });

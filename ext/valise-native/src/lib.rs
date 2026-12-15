@@ -1,8 +1,8 @@
-//! FolderQuickTool 的 Rust 侧：Bridge 层 + 本地系统 / 搜索实现。
+//! Valise 的 Rust 侧：Bridge 层 + 本地系统 / 搜索实现。
 //!
 //! 分层：
 //! * `model`   —— 跨 Bridge 的数据模型（serde + JsObject）；
-//! * `config`  —— `%LOCALAPPDATA%\FolderQuickTool\config.json` 的读写与分组维护；
+//! * `config`  —— `%LOCALAPPDATA%\Valise\config.json` 的读写与分组维护；
 //! * `paths`   —— 拖入路径的规范化、去重、后缀处理；
 //! * `search`  —— `fd`（文件名）与 `rg`（文本）的调用与结果解析；
 //! * `repos`   —— 加入文件夹时递归发现 git / svn 仓库（含嵌套）并按层级组织；
@@ -14,7 +14,7 @@
 //! * `tools`   —— `fd.exe` / `rg.exe` 的定位与版本探测；
 //! * `winc`    —— 让 winc 每次打开都是全新窗口（新进程 + 关掉标签恢复）。
 //!
-//! 对外只有 `Fqt` 一个模块，TSX 通过 `Fqt.*` 调用；所有耗时操作都跑在
+//! 对外只有 `Valise` 一个模块，TSX 通过 `Valise.*` 调用；所有耗时操作都跑在
 //! `blocking` 的后台线程上，不阻塞 UI 线程。
 
 use nsh_core::prelude::*;
@@ -35,15 +35,15 @@ mod winc;
 
 pub use model::*;
 
-/// 把本 crate 的导出注册进 TSX（`import { Fqt } from "folderquicktool-native"`）。
-#[native_module("folderquicktool-native")]
+/// 把本 crate 的导出注册进 TSX（`import { Valise } from "valise-native"`）。
+#[native_module("valise-native")]
 fn native(registry: &mut Registry) {
-    registry.module::<Fqt>();
+    registry.module::<Valise>();
 }
 
-/// FolderQuickTool 的 Bridge 层。
+/// Valise 的 Bridge 层。
 #[module]
-pub struct Fqt;
+pub struct Valise;
 
 /// 按搜索范围收集根目录：优先选中文件夹，否则取生效分组；为空时报可读错误。
 fn scoped_roots(
@@ -75,7 +75,7 @@ where
 }
 
 #[module]
-impl Fqt {
+impl Valise {
     /// 读取配置（不存在时创建默认配置并落盘）。
     pub async fn load_config() -> Result<Config, String> {
         off(config::load).await

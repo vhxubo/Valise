@@ -490,7 +490,7 @@ mod tests {
         assert!(open_paths(&settings, &["   ".to_string()]).is_err());
 
         let missing = std::env::temp_dir()
-            .join("fqt-definitely-missing-file-xyz.txt")
+            .join("valise-definitely-missing-file-xyz.txt")
             .to_string_lossy()
             .to_string();
         let err = open_paths(&settings, &[missing]).unwrap_err();
@@ -505,7 +505,7 @@ mod tests {
         let dir_s = dir.to_string_lossy().to_string();
         assert_eq!(explorer_arg(&dir_s), format!("\"{dir_s}\""));
 
-        let file = dir.join("fqt-explorer-arg.txt");
+        let file = dir.join("valise-explorer-arg.txt");
         std::fs::write(&file, b"x").unwrap();
         let file_s = file.to_string_lossy().to_string();
         assert_eq!(explorer_arg(&file_s), format!("/select,\"{file_s}\""));

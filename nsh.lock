@@ -2,10 +2,10 @@
   "version": 2,
   "packages": [
     {
-      "name": "folderquicktool-native",
+      "name": "valise-native",
       "version": "0.1.0",
-      "path": "ext/folderquicktool-native",
-      "module": "folderquicktool-native"
+      "path": "ext/valise-native",
+      "module": "valise-native"
     }
   ]
 }

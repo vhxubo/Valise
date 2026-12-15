@@ -2,7 +2,7 @@
 
 import { Scroll, Text, View, signal } from "nsh";
 import { ContextMenu, Input, MenuItem, MenuSeparator } from "nsh/base";
-import type { Group } from "folderquicktool-native";
+import type { Group } from "valise-native";
 
 import {
   activateAllGroups,

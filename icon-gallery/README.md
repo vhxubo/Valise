@@ -28,7 +28,7 @@
 - 图标与映射来自 npm 包 `material-icon-theme@5.41.0`（`dist/material-icons.json` + `icons/*.svg`）。
 - 许可证：MIT，见 `LICENSE-Material-Icon-Theme.txt`（Copyright (c) 2025 Material Extensions）。
 
-## 接入 FolderQuickTool 的提示
+## 接入 Valise 的提示
 
 `material-icon-theme` 包内已给出完整映射，可直接复用到搜索结果列表：
 

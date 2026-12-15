@@ -1,6 +1,6 @@
 /** 变更模式（git / svn）的纯函数：筛选、分组、diff 行解析与统计。 */
 
-import type { VcsChange, VcsCommit } from "folderquicktool-native";
+import type { VcsChange, VcsCommit } from "valise-native";
 
 import { treePrefixes } from "./ui";
 

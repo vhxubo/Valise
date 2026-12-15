@@ -412,7 +412,7 @@ mod tests {
 
     fn base(tag: &str) -> PathBuf {
         let p = std::env::temp_dir().join(format!(
-            "fqt-repos-{tag}-{}-{:?}",
+            "valise-repos-{tag}-{}-{:?}",
             std::process::id(),
             std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)
@@ -532,7 +532,7 @@ mod tests {
     #[test]
     fn invalid_paths_are_reported_not_panicked() {
         let out = discover(
-            vec!["".to_string(), "C:\\__fqt_no_such_dir__\\x".to_string()],
+            vec!["".to_string(), "C:\\__valise_no_such_dir__\\x".to_string()],
             &[],
         );
         assert_eq!(out.trees.len(), 0);

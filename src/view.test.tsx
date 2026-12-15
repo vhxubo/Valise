@@ -49,22 +49,22 @@ test("搜索结果支持树状与平铺切换", async () => {
   await app.waitUntil(() => app.texts().join("\n").includes("Cargo.toml"), { timeout: 20000 });
 
   // 默认平铺：没有树节点。
-  expect(app.shows("id:tree-node-folderquicktool-native")).toBe(false);
+  expect(app.shows("id:tree-node-valise-native")).toBe(false);
 
   await app.press("id:view-tree");
-  await app.waitUntil(() => app.shows("id:tree-node-folderquicktool-native"), { timeout: 8000 });
+  await app.waitUntil(() => app.shows("id:tree-node-valise-native"), { timeout: 8000 });
   expect(app.shows("id:result-Cargo.toml")).toBe(true);
   expect(app.texts().join("\n")).not.toContain("├─ ");
 
   // 折叠根节点后文件行隐藏，再「全展开」恢复。
-  await app.press("id:tree-node-folderquicktool-native");
+  await app.press("id:tree-node-valise-native");
   await app.waitUntil(() => !app.texts().join("\n").includes("Cargo.toml"), { timeout: 8000 });
   await app.press("全展开");
   await app.waitUntil(() => app.texts().join("\n").includes("Cargo.toml"), { timeout: 8000 });
 
   // 切回平铺：树节点消失，结果仍在。
   await app.press("id:view-flat");
-  await app.waitUntil(() => !app.shows("id:tree-node-folderquicktool-native"), { timeout: 8000 });
+  await app.waitUntil(() => !app.shows("id:tree-node-valise-native"), { timeout: 8000 });
   expect(app.texts().join("\n")).toContain("Cargo.toml");
 });
 

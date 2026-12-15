@@ -3,7 +3,7 @@
 import { Image, Text, View, signal } from "nsh";
 import { Editor } from "nsh/base";
 import type { EditorRef } from "nsh/base";
-import type { FilePreview } from "folderquicktool-native";
+import type { FilePreview } from "valise-native";
 
 import {
   closePreview,

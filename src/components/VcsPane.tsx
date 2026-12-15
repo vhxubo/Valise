@@ -2,7 +2,7 @@
 
 import { Scroll, Text, View } from "nsh";
 import { ContextMenu, MenuItem, ResizablePanel, ResizablePanelGroup } from "nsh/base";
-import type { CustomMenu, VcsChange } from "folderquicktool-native";
+import type { CustomMenu, VcsChange } from "valise-native";
 
 import {
   clearVcsStatusFilter,

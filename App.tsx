@@ -26,7 +26,7 @@ function App() {
   return (
     <Window
       id="main"
-      title="FolderQuickTool — 本地文件夹搜索与快捷启动"
+      title="Valise — 本地项目搜索与变更浏览"
       defaultSize={{ width: 1200, height: 780 }}
       minSize={{ width: 940, height: 560 }}
       defaultPosition="center"

@@ -2,7 +2,7 @@
 
 import { Scroll, Text, View, signal } from "nsh";
 import { Button, Dialog, Input } from "nsh/base";
-import type { CustomMenu, Settings } from "folderquicktool-native";
+import type { CustomMenu, Settings } from "valise-native";
 
 import { config, saveMenus, saveSettings, showSettings, tools } from "../store";
 import { CENTER_LAYER_STYLE, cls, shortPath } from "../ui";
@@ -464,7 +464,7 @@ export function SettingsPanel() {
 
         <View class="flex-row items-center gap-2 border-t border-border pt-2">
           <Text class="text-[10px] text-muted-foreground">
-            配置保存在 %LOCALAPPDATA%\FolderQuickTool\config.json
+            配置保存在 %LOCALAPPDATA%\Valise\config.json
           </Text>
           <View class="flex-1" />
           <Button class={BTN_OUTLINE} onPress={close}>

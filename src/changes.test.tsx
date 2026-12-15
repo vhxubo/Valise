@@ -152,7 +152,7 @@ test("变更模式：diff 预览宽度可拖动调整、限幅并写入布局偏
   await app.wait(500);
   const wider = app.layout("id:vcs-diff-pane")?.width ?? 0;
   if (wider <= 580) throw new Error(`向左拖 80 后 diff 宽度为 ${wider}`);
-  const raw = app.storage()["fqt.ui.v1"] ?? "";
+  const raw = app.storage()["valise.ui.v1"] ?? "";
   if (!raw.includes('"vcsDiffWidth":')) {
     throw new Error(`拖动后偏好里没有 vcsDiffWidth：${raw}`);
   }
@@ -183,7 +183,7 @@ test("启动时从布局偏好恢复 diff 宽度", async () => {
   const app = await open("../App.tsx", {
     ...DESKTOP,
     storage: {
-      "fqt.ui.v1": JSON.stringify({
+      "valise.ui.v1": JSON.stringify({
         sidebarOpen: true,
         sidebarWidth: 272,
         previewWidth: 520,

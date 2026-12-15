@@ -68,7 +68,7 @@ pub fn ensure_fresh_config(path: &Path) -> Result<bool, String> {
         fs::create_dir_all(dir).map_err(|e| format!("创建 winc 配置目录失败：{e}"))?;
     }
     let text = serde_json::to_string_pretty(&root).map_err(|e| format!("序列化 winc 配置失败：{e}"))?;
-    let tmp = path.with_extension("json.fqt-tmp");
+    let tmp = path.with_extension("json.valise-tmp");
     fs::write(&tmp, text).map_err(|e| format!("写入 winc 配置失败：{e}"))?;
     fs::rename(&tmp, path).map_err(|e| format!("保存 winc 配置失败：{e}"))?;
     Ok(true)
@@ -79,7 +79,7 @@ mod tests {
     use super::*;
 
     fn temp_dir(tag: &str) -> PathBuf {
-        let dir = std::env::temp_dir().join(format!("fqt-winc-{tag}-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("valise-winc-{tag}-{}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(&dir).unwrap();
         dir

@@ -1,6 +1,6 @@
 //! 配置读写与分组结构维护。
 //!
-//! 落盘位置固定为 `%LOCALAPPDATA%\FolderQuickTool\config.json`；每次改动都
+//! 落盘位置固定为 `%LOCALAPPDATA%\Valise\config.json`；每次改动都
 //! 「读 → 改 → 原子写回 → 返回新配置」，UI 拿到返回值直接刷新，避免两边状态漂移。
 
 use std::fs;
@@ -9,14 +9,35 @@ use std::path::{Path, PathBuf};
 use crate::model::*;
 use crate::paths;
 
-/// 配置目录：`%LOCALAPPDATA%\FolderQuickTool`。
+/// 配置目录：`%LOCALAPPDATA%\Valise`。
+///
+/// 旧名 `FolderQuickTool` 的配置在首次启动时复制过来（旧目录保留，不删不改）。
 pub fn app_dir() -> PathBuf {
     let base = std::env::var("LOCALAPPDATA")
         .ok()
         .filter(|s| !s.trim().is_empty())
         .map(PathBuf::from)
         .unwrap_or_else(std::env::temp_dir);
-    base.join("FolderQuickTool")
+    let dir = base.join("Valise");
+    migrate_legacy_config(&base, &dir);
+    dir
+}
+
+/// 把旧名目录下的 `config.json` 复制到新目录（仅当新配置尚不存在）。
+/// 先写到带 pid 的临时文件再改名，避免并发启动时读到写了一半的 JSON。
+fn migrate_legacy_config(base: &Path, dir: &Path) {
+    let new_cfg = dir.join("config.json");
+    let old_cfg = base.join("FolderQuickTool").join("config.json");
+    if new_cfg.exists() || !old_cfg.is_file() || fs::create_dir_all(dir).is_err() {
+        return;
+    }
+    let tmp = dir.join(format!("config.migrate-{}.tmp", std::process::id()));
+    if fs::copy(&old_cfg, &tmp).is_err() {
+        return;
+    }
+    if fs::rename(&tmp, &new_cfg).is_err() || new_cfg.exists() {
+        let _ = fs::remove_file(&tmp);
+    }
 }
 
 /// 配置文件绝对路径。
@@ -473,7 +494,7 @@ mod tests {
     #[test]
     fn add_folders_dedupes_and_rejects_non_dirs() {
         let base = std::env::temp_dir().join(format!(
-            "fqt-cfg-{}-{}",
+            "valise-cfg-{}-{}",
             std::process::id(),
             std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)

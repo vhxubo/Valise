@@ -6,13 +6,13 @@ import { expect, test } from "nsh/test";
 
 import { boot, ensureExtBound, type TestApp } from "./test-helpers";
 
-/** 绑定 ext 并只搜 folderquicktool-native，结果固定为 Cargo.lock / Cargo.toml 两条。 */
+/** 绑定 ext 并只搜 valise-native，结果固定为 Cargo.lock / Cargo.toml 两条。 */
 async function searchCargo(app: TestApp) {
   await ensureExtBound(app);
   await app.press("文件名");
-  await app.press("id:folder-folderquicktool-native");
+  await app.press("id:folder-valise-native");
   await app.waitUntil(
-    () => app.texts().join("\n").includes("选中文件夹：folderquicktool-native"),
+    () => app.texts().join("\n").includes("选中文件夹：valise-native"),
     { timeout: 8000 },
   );
   await app.type("id:search-input", "Cargo");

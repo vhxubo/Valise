@@ -72,7 +72,7 @@ export async function confirmRepoPickIfAny(app: TestApp): Promise<boolean> {
 /**
  * 保证仓库里的 `ext` 目录已被绑定（重复绑定会被去重，重复调用安全）。
  *
- * `ext` 下面只有一个 Cargo crate，所以绑定的是识别出来的 `folderquicktool-native`
+ * `ext` 下面只有一个 Cargo crate，所以绑定的是识别出来的 `valise-native`
  * 这个项目节点，而不是 `ext` 本身 —— 这正是「自动收敛层级」的预期结果。
  */
 export async function ensureExtBound(app: TestApp) {
@@ -80,7 +80,7 @@ export async function ensureExtBound(app: TestApp) {
   await confirmRepoPickIfAny(app);
   // 等弹窗关掉、文件夹行渲染出来，否则紧接着的右键会落在遮罩上。
   await app.waitUntil(() => !app.texts().includes("手动添加文件夹"), { timeout: 12000 });
-  await app.waitUntil(() => app.texts().some((t) => t.includes("folderquicktool-native")), {
+  await app.waitUntil(() => app.texts().some((t) => t.includes("valise-native")), {
     timeout: 12000,
   });
 }

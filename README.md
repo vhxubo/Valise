@@ -1,6 +1,6 @@
-# FolderQuickTool
+# Valise
 
-仅面向 **Windows** 的本地文件夹搜索与快捷启动桌面工具。UI 用 `nsh`（Native Shell）的组件体系写 TSX，
+仅面向 **Windows** 的本地项目搜索、预览与变更浏览桌面工具（把多个项目文件夹收进分组，一搜即达）。UI 用 `nsh`（Native Shell）的组件体系写 TSX，
 渲染成 Win32 原生控件；配置、`fd` / `rg` 调用、进程控制全部在 Rust 里实现，通过 Bridge 层暴露给 UI。
 
 ```
@@ -9,11 +9,11 @@
 │  App.tsx · src/components/* · src/store.ts · src/results.ts   │
 │  nsh/base 的 Dialog / ContextMenu / MenuItem / Input / Button  │
 └───────────────────────────┬──────────────────────────────────┘
-                            │  Bridge：import { Fqt } from "folderquicktool-native"
+                            │  Bridge：import { Valise } from "valise-native"
                             │  全部是 async fn → Promise，跑在后台线程
 ┌───────────────────────────┴──────────────────────────────────┐
-│ Rust 层（ext/folderquicktool-native）                          │
-│  lib.rs    #[native_module] + #[module] Fqt —— 唯一对外门面      │
+│ Rust 层（ext/valise-native）                                   │
+│  lib.rs    #[native_module] + #[module] Valise —— 唯一对外门面   │
 │  config.rs 配置读写 / 分组维护 / 根目录收集                      │
 │  search.rs fd（文件名）· rg（文本）调用与结果解析                 │
 │  repos.rs  加入文件夹时自动识别项目/仓库并收敛成层级树（无需设层级）
@@ -30,7 +30,7 @@
 ## 目录
 
 ```
-FolderQuickTool/
+Valise/
 ├─ App.tsx                        应用外壳：Window（隐藏系统标题栏）+ 自绘标题栏 + 可拖宽左右分栏 + 弹层
 ├─ App.test.tsx                   首屏冒烟 + 模式/分组方式切换
 ├─ nsh.json                       应用元信息与 nshm 依赖
@@ -58,7 +58,7 @@ FolderQuickTool/
 │     ├─ VcsPane.tsx              变更模式：工作区 / 历史列表 + diff 预览与打开
 │     ├─ Dialogs.tsx              消息框 / 单行输入 / 选项列表 / 仓库层级选择 / 轻提示
 │     └─ Settings.tsx             工具路径、搜索参数、管理员白名单、自定义菜单
-└─ ext/folderquicktool-native/
+└─ ext/valise-native/
    ├─ Cargo.toml
    └─ src/{lib,model,config,paths,search,repos,vcs,shell,menu,picker,preview,tools,sysproc}.rs
 ```
@@ -68,7 +68,7 @@ FolderQuickTool/
 | 层 | 负责 | 不负责 |
 |---|---|---|
 | UI（TSX） | 布局、分组折叠、拖拽悬停反馈、右键菜单呈现、弹层文案 | 任何文件系统访问、子进程、配置落盘 |
-| Bridge（`Fqt`） | 参数/返回值类型（`JsObject` 生成 TS 声明）、错误转成可读消息 | 业务规则以外的逻辑 |
+| Bridge（`Valise`） | 参数/返回值类型（`JsObject` 生成 TS 声明）、错误转成可读消息 | 业务规则以外的逻辑 |
 | Rust 业务 | 路径规范化、去重、配置读写、fd/rg 参数拼装与结果解析、提权白名单 | 界面状态 |
 | 进程控制（`sysproc`） | 无窗执行 / 开窗执行 / 原样命令行、捕获 stdout/stderr、命令行预览 | 参数语义 |
 
@@ -76,37 +76,37 @@ FolderQuickTool/
 
 | 需求 | 实现位置 |
 |---|---|
-| 配置持久化 `%LOCALAPPDATA%\FolderQuickTool\config.json` | `config::app_dir` / `load` / `save`（原子写：先 `.tmp` 再 rename） |
+| 配置持久化 `%LOCALAPPDATA%\Valise\config.json` | `config::app_dir` / `load` / `save`（原子写：先 `.tmp` 再 rename） |
 | 分组管理与按组检索 | `Config.groups` + `activeGroups`；`collect_roots` 只收集生效分组的固定文件夹 |
-| 文件夹选中/多选后只搜选中项 | UI `selectedFolderIds`（单击选中 / Ctrl 多选 / Shift 连选）→ `Fqt.searchFiles/searchText` 的 `folderIds` 参数 → `config::collect_selected_roots`；未选中时回退到按生效分组搜索 |
-| 拖入绑定（规范化 / 去重 / 校验 / 立即落盘） | UI `onFileDrop` → `Fqt.addFolders` → `config::add_folders` |
-| 分组通过系统文件夹选择器加入（不用拖拽 / 手输路径） | 分组卡片头部「+」、空分组占位、右键「选择文件夹…」、底部绑定区 → `store::pickFoldersInto` → `Fqt.pickFolders` → `picker::pick_folders`（Windows 原生 `IFileOpenDialog` + `FOS_PICKFOLDERS \| FOS_ALLOWMULTISELECT`，取消返回 `cancelled`）；选中后同样走 `bindPaths` → `discoverRepos` / `addFolders` |
-| 加入文件夹时自动识别项目 / 仓库并收敛层级（一直到最底层嵌套仓库，无需用户设层级） | 绑定入口先走 `Fqt.discoverRepos` → `repos::discover`：按「版本库 → 工作区清单 → 项目清单」三档判据识别节点，普通目录被掀掉（子节点上提、路径留在 `rel`），组织成层级树（`RepoNode`），带访问数/深度/数量上限；未识别出任何节点则回退为直接绑定该文件夹 |
-| 层级展示 + 选择父级或任一级搜索 | `Dialogs.tsx` 的 `RepoPickBox` 按 `depth` 画树（`├─`/`└─` 前缀 + 可折叠），勾选父级连带其下所有嵌套项、可单独取消任一级 → `Fqt.addRepos` 带 `repoKind/reason/depth/parentRel` 落盘；左栏 `FolderRow` 同样按树前缀展示 |
+| 文件夹选中/多选后只搜选中项 | UI `selectedFolderIds`（单击选中 / Ctrl 多选 / Shift 连选）→ `Valise.searchFiles/searchText` 的 `folderIds` 参数 → `config::collect_selected_roots`；未选中时回退到按生效分组搜索 |
+| 拖入绑定（规范化 / 去重 / 校验 / 立即落盘） | UI `onFileDrop` → `Valise.addFolders` → `config::add_folders` |
+| 分组通过系统文件夹选择器加入（不用拖拽 / 手输路径） | 分组卡片头部「+」、空分组占位、右键「选择文件夹…」、底部绑定区 → `store::pickFoldersInto` → `Valise.pickFolders` → `picker::pick_folders`（Windows 原生 `IFileOpenDialog` + `FOS_PICKFOLDERS \| FOS_ALLOWMULTISELECT`，取消返回 `cancelled`）；选中后同样走 `bindPaths` → `discoverRepos` / `addFolders` |
+| 加入文件夹时自动识别项目 / 仓库并收敛层级（一直到最底层嵌套仓库，无需用户设层级） | 绑定入口先走 `Valise.discoverRepos` → `repos::discover`：按「版本库 → 工作区清单 → 项目清单」三档判据识别节点，普通目录被掀掉（子节点上提、路径留在 `rel`），组织成层级树（`RepoNode`），带访问数/深度/数量上限；未识别出任何节点则回退为直接绑定该文件夹 |
+| 层级展示 + 选择父级或任一级搜索 | `Dialogs.tsx` 的 `RepoPickBox` 按 `depth` 画树（`├─`/`└─` 前缀 + 可折叠），勾选父级连带其下所有嵌套项、可单独取消任一级 → `Valise.addRepos` 带 `repoKind/reason/depth/parentRel` 落盘；左栏 `FolderRow` 同样按树前缀展示 |
 | 父子同时绑定时不重复搜索 | `config::drop_nested_roots`：根目录里被其它根包含的项直接去掉（父级已经覆盖子级） |
 | 拖拽悬停视觉反馈 | `dragGroup` / `dragBind` 信号驱动边框与提示文案 |
 | 左侧栏分组折叠 / 展开 | `store::collapsedGroups`（纯界面态，不落盘）；`GroupCard` 头部箭头点击折叠、右键菜单「折叠 / 展开分组」、列表头部「全部折叠 / 全部展开」 |
 | 侧栏精简：品牌名 / 独立「生效范围」「文件夹范围」区块移除 | 侧栏顶部只剩分组列表头部（计数 + 全部生效 + 全部折叠）；分组生效开关（● / ○）并入每个分组名左侧点击切换（`group-active-<id>`，右键菜单「加入 / 移出生效范围」）；fd / rg 状态胶囊移到侧栏底栏；选中文件夹时仅在列表头部下方出现上下文提示条（已选 N 个 · 清空选择） |
 | 侧栏紧凑化（同屏展示更多文件夹） | 侧栏宽 272px；`FolderRow` 改为单行（复选框 + 名称 + 悬浮才露出的末两级路径，溢出时 tooltip 给完整路径，不展示 CARGO/SVN/NPM 等仓库类型徽标），行高约 24px；分组卡片 `p-1` / 圆角 `rounded-lg`、头部 `py-[3px]`、计数徽标与「+」按钮收紧；卡片间距 `gap-1`；绑定区压成单行（提示收进 tooltip）；底栏 `py-1` |
-| 自绘标题栏（nsh `TitleBar`）与侧栏收起 / 拖宽 | `Window` 设 `titleBar: { style: "hidden", height: 32 }`（与 `AppTitleBar` 导出的 `TITLEBAR_HEIGHT` 一致），`AppTitleBar` 用 `nsh/base` 的 `TitleBar` 画紧凑标题栏（拖动窗口、双击最大化、自动给系统窗口按钮让位，仅保留侧栏开关、不展示应用标识 / 副标题文案，自身不写左右内边距）；左侧 `sidebar-toggle` 切换 `store::sidebarOpen`。下方 `ResizablePanelGroup` + `ResizablePanel` 承载侧栏（`size={sidebarWidth()}`、`minSize={200}`、`maxSize={520}`、`fixed`、`visible={sidebarOpen()}`），拖动分隔条（`handleAccessibilityLabel="调整侧边栏宽度"`）经 `onResize → setSidebarWidth` 限幅写入；`sidebarOpen` / `sidebarWidth` 通过 `nsh` 的 `Storage`（键 `fqt.ui.v1`）跨启动恢复 |
+| 自绘标题栏（nsh `TitleBar`）与侧栏收起 / 拖宽 | `Window` 设 `titleBar: { style: "hidden", height: 32 }`（与 `AppTitleBar` 导出的 `TITLEBAR_HEIGHT` 一致），`AppTitleBar` 用 `nsh/base` 的 `TitleBar` 画紧凑标题栏（拖动窗口、双击最大化、自动给系统窗口按钮让位，仅保留侧栏开关、不展示应用标识 / 副标题文案，自身不写左右内边距）；左侧 `sidebar-toggle` 切换 `store::sidebarOpen`。下方 `ResizablePanelGroup` + `ResizablePanel` 承载侧栏（`size={sidebarWidth()}`、`minSize={200}`、`maxSize={520}`、`fixed`、`visible={sidebarOpen()}`），拖动分隔条（`handleAccessibilityLabel="调整侧边栏宽度"`）经 `onResize → setSidebarWidth` 限幅写入；`sidebarOpen` / `sidebarWidth` 通过 `nsh` 的 `Storage`（键 `valise.ui.v1`）跨启动恢复 |
 | 跳过重型目录 | `fd -E <dir>`、`rg -g '!**/<dir>/**'`（可在设置里改列表） |
 | `fd` 搜文件名（子串 / 通配符） | `search::search_files`，`paths::glob_pattern` |
 | `rg` 搜文本（路径 / 分组 / 行号 / 行内容） | `search::search_text`，解析 `rg --json` |
 | 扩展名白名单 + 文件大小上限 | `rg -g '*.ext'` … 与 `rg --max-filesize NM` |
 | 结果按文件夹 / 后缀 / 文件分组折叠 | `results::buildSections` + `SectionView` |
-| 单击结果右侧展示文件预览（文本 / 图片 / 二进制），分隔条可拖宽窄 | UI `store::previewRow` → `Fqt.previewFile` → `preview::preview`；`FilePreviewPane` 用只读 `Editor` 显示文本（行号 / 语法高亮 / 命中行标记 / 搜索词高亮），小图片转 `data:` URL 用 `Image` 显示，其它类型给占位说明；请求序号丢弃过期响应，`×` 可收起预览；`ResizablePanelGroup` + `store::previewWidth`（160–1600px，`fqt.ui.v1` 持久化；实际能拖到的上限还受窗口大小与左侧列表最小宽度约束）控制宽度 |
+| 单击结果右侧展示文件预览（文本 / 图片 / 二进制），分隔条可拖宽窄 | UI `store::previewRow` → `Valise.previewFile` → `preview::preview`；`FilePreviewPane` 用只读 `Editor` 显示文本（行号 / 语法高亮 / 命中行标记 / 搜索词高亮），小图片转 `data:` URL 用 `Image` 显示，其它类型给占位说明；请求序号丢弃过期响应，`×` 可收起预览；`ResizablePanelGroup` + `store::previewWidth`（160–1600px，`valise.ui.v1` 持久化；实际能拖到的上限还受窗口大小与左侧列表最小宽度约束）控制宽度 |
 | 打开文件（双击结果 / 右键「打开」）：默认用 winc，可切回系统默认程序 | `shell::open_path` 按 `settings.open_with` 分流；winc 走 `winc.exe -n <文件>`（每次新窗口，详见下一节），默认程序走 `ShellExecuteW` 的 `open` 动词；winc 路径由 `tools::locate_winc` 探测（显式配置 → PATH → `%LOCALAPPDATA%\Programs\winc`） |
-| 结果多选后一起打开到 winc（Ctrl 加选 / Shift 连选；双击选中项、右键「打开选中的 N 个文件」或工具条「打开到 winc（N）」） | UI `selectedKeys`（`selectRow` / `openRow` / `openSelectedRows`）→ `Fqt.openPaths` → `shell::open_paths`：所有文件放进同一条 `winc.exe -n "<p1>" "<p2>" …`（沿用已有窗口时 `--launcher`），由 winc 一次打开成多个标签；文本模式同一文件多行按路径去重 |
+| 结果多选后一起打开到 winc（Ctrl 加选 / Shift 连选；双击选中项、右键「打开选中的 N 个文件」或工具条「打开到 winc（N）」） | UI `selectedKeys`（`selectRow` / `openRow` / `openSelectedRows`）→ `Valise.openPaths` → `shell::open_paths`：所有文件放进同一条 `winc.exe -n "<p1>" "<p2>" …`（沿用已有窗口时 `--launcher`），由 winc 一次打开成多个标签；文本模式同一文件多行按路径去重 |
 | 用 winc 打开时每次都是全新窗口（不带上次的标签） | `shell::open_files_with_winc`：`-n` 另起进程（避免进程间转发成标签）+ `winc::disable_session_restore` 把 winc 配置里的 `editor.restoreFolder` 关掉（避免新进程恢复旧标签）；设置里可切回「沿用已有窗口」 |
 | 打开文件夹（双击左侧固定文件夹） | `shell::open_path` 中目录一律走 `ShellExecuteW`（资源管理器），不受打开程序设置影响 |
 | PowerShell 打开（工作目录 = 文件所在目录） | `shell::open_in_powershell`（`sysproc::spawn_window`） |
 | 管理员打开（后缀白名单拦截） | `shell::open_elevated` |
 | 自定义右键菜单（占位符 + 过滤 + 执行方式） | `menu::expand` / `menu::run` |
 | 右键菜单：打开 / PowerShell / 管理员 / 所在目录 / 复制路径 | `Results.tsx`、`Sidebar.tsx` 内联的 `ContextMenu` |
-| 变更模式：工作区编辑状态（哪些文件有未提交的修改） | `VcsPane.tsx` 工作区页 → `Fqt.vcsStatus` → `vcs::worktree_status`（`git status --porcelain=v1 -z -uall` / `svn status --xml .`），状态码归一成 `M/A/D/R/C/?/U/!` |
+| 变更模式：工作区编辑状态（哪些文件有未提交的修改） | `VcsPane.tsx` 工作区页 → `Valise.vcsStatus` → `vcs::worktree_status`（`git status --porcelain=v1 -z -uall` / `svn status --xml .`），状态码归一成 `M/A/D/R/C/?/U/!` |
 | 变更模式：工作区状态标签反选筛选（修改 / 新增 / 未跟踪 / 缺失…） | `store::vcsExcludedStatuses`（默认空 = 全选）；元信息栏状态标签可点击反选（`vcs-status-<状态码>`），再点恢复；`vcs::filterChanges` / `buildChangeSections` 按排除列表过滤（与关键词筛选叠加，树状视图同步生效），当前选中文件被隐藏时自动改选第一个可见项；「恢复全选」一次清空 |
-| 变更模式：最近提交改动了哪些文件 | `VcsPane.tsx` 历史页（最近 10 / 30 / 100 次、提交卡片可折叠、输入框按路径 / 提交说明 / 作者筛选）→ `Fqt.vcsHistory` → `vcs::history`（`git log --name-status` / `svn log -v --xml -r HEAD:1`） |
-| 变更模式：查看 diff 并打开文件 | `VcsPane.tsx` DiffPanel → `Fqt.vcsDiff` → `vcs::diff`（`git diff HEAD` / `git show` / `svn diff -c`；未跟踪文件合成新增 diff）；「打开」/ 双击 / 右键菜单复用 `openPath` 等既有动作，支持 `+N -M` 统计、二进制提示、过长截断 |
+| 变更模式：最近提交改动了哪些文件 | `VcsPane.tsx` 历史页（最近 10 / 30 / 100 次、提交卡片可折叠、输入框按路径 / 提交说明 / 作者筛选）→ `Valise.vcsHistory` → `vcs::history`（`git log --name-status` / `svn log -v --xml -r HEAD:1`） |
+| 变更模式：查看 diff 并打开文件 | `VcsPane.tsx` DiffPanel → `Valise.vcsDiff` → `vcs::diff`（`git diff HEAD` / `git show` / `svn diff -c`；未跟踪文件合成新增 diff）；「打开」/ 双击 / 右键菜单复用 `openPath` 等既有动作，支持 `+N -M` 统计、二进制提示、过长截断 |
 | 默认进入「变更工作区」且「变更」按钮在首位 | `store.mode` 默认 `vcs`、`vcsTab` 默认 `worktree`；`Results.tsx` 模式分段按「变更 / 文件名 / 文本」排列；启动时按设置 `defaultMode` 初始化并自动读取一次工作区状态（无根目录时静默跳过） |
 | 所有搜索数据支持树状 / 平铺切换 | 工具条「展示：树状 / 平铺」→ `viewMode`；文件名 / 文本结果走 `results::buildSearchTree`（根目录 → 子目录 → 文件 → 文本命中行），变更工作区与历史文件列表走 `vcs::buildChangeTree`（section / 提交卡片为根，目录可折叠）；「全展开 / 全收起」同时作用于树节点 |
 | 设置里配置默认模式与默认展示方式 | `Settings.defaultMode`（`vcs` / `files` / `text`）、`Settings.defaultView`（`flat` / `tree`）；设置 → 搜索 → 默认视图，保存后立即生效并作为下次启动默认值 |
@@ -183,7 +183,7 @@ winc 启动时还会按 `editor.restoreFolder` 恢复上次的标签。两层叠
 
 读取在 Rust 后台线程完成（`preview.rs`）：文本最多读 256KB / 2000 行，超出在底部提示截断；UTF-8 BOM、UTF-16 BOM 与系统 ANSI 代码页（中文系统 GBK）都会解码，UTF-8 截断在半个多字节字符上时丢掉不完整尾部。快速连续点不同文件时，UI 用请求序号丢弃先发出的过期响应；重新搜索、切模式、Ctrl 取消选中当前行或点 `×` 都会收起预览。
 
-**宽度可拖**：结果列表与预览之间用 `ResizablePanelGroup` 放了一条可拖分隔条（无障碍标签「调整预览宽度」）。向左拖加宽预览、向右拖收窄，边界放宽到 160–1600px（`store.ts` 的 `previewWidth` / `setPreviewWidth`），实际能拖多宽还取决于窗口大小与左侧列表的最小宽度；宽度与侧栏开关 / 宽度一起写进 `Storage` 的 `fqt.ui.v1`，下次启动恢复；预览隐藏时分隔条随面板一起消失，列表占满。
+**宽度可拖**：结果列表与预览之间用 `ResizablePanelGroup` 放了一条可拖分隔条（无障碍标签「调整预览宽度」）。向左拖加宽预览、向右拖收窄，边界放宽到 160–1600px（`store.ts` 的 `previewWidth` / `setPreviewWidth`），实际能拖多宽还取决于窗口大小与左侧列表的最小宽度；宽度与侧栏开关 / 宽度一起写进 `Storage` 的 `valise.ui.v1`，下次启动恢复；预览隐藏时分隔条随面板一起消失，列表占满。
 
 ## 变更模式（git / svn）：工作区状态、历史改动与 diff
 
@@ -206,7 +206,7 @@ hunk 蓝字、头部元信息灰字），文件头给出 `+N -M` 统计与「打
 **diff 宽度可拖**：变更列表与 diff 预览之间也是一条 `ResizablePanelGroup` 分隔条（无障碍标签
 「调整 diff 宽度」），向左拖加宽 diff、向右拖收窄，边界同样放宽到 160–1600px（`store.ts` 的
 `vcsDiffWidth` / `setVcsDiffWidth`，实际受窗口与列表最小宽度约束）。它和文件预览宽度各自独立记忆，但一起写进 `Storage`
-的 `fqt.ui.v1`，下次启动恢复。
+的 `valise.ui.v1`，下次启动恢复。
 
 **范围与仓库根**：`vcs::detect_repo` 从绑定目录向上找最近的 `.git` / `.svn`，命令统一以版本库根为
 基准执行，再把路径过滤 / 裁剪到绑定根目录之下——只绑了仓库子目录（如 `src`）时，状态、历史、diff
@@ -294,7 +294,7 @@ nsh run      # 开发运行（Win32 窗口，热更新 TSX）
 nsh check    # cargo check + tsc 类型检查
 nsh test     # Rust 单测 + 无头 UI 测试
 nsh build    # 打包 TSX 与 Rust 字节码
-nsh package --target windows -o dist   # 可分发程序：dist/FolderQuickTool.zip
+nsh package --target windows -o dist   # 可分发程序：dist/Valise.zip
 ```
 
 > **nsh 版本必须 ≥ 0.8.0。** 0.7.x 的 Windows 后端把 OLE 拖放目标只注册在「隐藏的宿主窗口」上
@@ -304,12 +304,12 @@ nsh package --target windows -o dist   # 可分发程序：dist/FolderQuickTool.
 > 升级命令：`nsh update`（若 github.com 拉不动，可手动下 `nsh-windows-x86_64.zip` 覆盖 `%LOCALAPPDATA%\nsh`）。
 > 升级后扩展 crate 的 `nsh-core` 依赖也要跟着提到同版本。
 
-**单文件版**：`nsh package` 产出的是 `FolderQuickTool.exe` + 同级 `nsh/` 目录。要一个不依赖外部目录的 exe，
-临时改写 `.nsh/rust/windows-app/main.rs`：用 `include_bytes!` 嵌入 `dist/FolderQuickTool/nsh/{bundle.nshc,app.json}`，
-启动时落到 `%LOCALAPPDATA%\FolderQuickTool\single\nsh` 并 `set_var("NSH_APP_DIR", …)`，再调 `nsh_windows_app::main()`；
-然后 `CARGO_TARGET_DIR=<项目>/target cargo build --release`，产物拷成 `dist/FolderQuickTool-single.exe`，最后把 `main.rs` 还原。
+**单文件版**：`nsh package` 产出的是 `Valise.exe` + 同级 `nsh/` 目录。要一个不依赖外部目录的 exe，
+临时改写 `.nsh/rust/windows-app/main.rs`：用 `include_bytes!` 嵌入 `dist/Valise/nsh/{bundle.nshc,app.json}`，
+启动时落到 `%LOCALAPPDATA%\Valise\single\nsh` 并 `set_var("NSH_APP_DIR", …)`，再调 `nsh_windows_app::main()`；
+然后 `CARGO_TARGET_DIR=<项目>/target cargo build --release`，产物拷成 `dist/Valise-single.exe`，最后把 `main.rs` 还原。
 
-当前 `nsh test . -j 1` 共 112 个用例：Rust 侧覆盖路径规范化 / glob 构造 / 配置去重 / 按文件夹 id 精确收集根目录 /
+当前 `nsh test . -j 1` 共 114 个用例：Rust 侧覆盖路径规范化 / glob 构造 / 配置去重 / 按文件夹 id 精确收集根目录 /
 父子根去重 / fd 与 rg 实跑 / PowerShell 转义 / explorer 的 `/select,` 参数格式 / 多文件打开去重与 winc 多文件参数拼装 / 系统选择文件夹对话框的 COM 创建与选项写入 / 项目层级发现
 （嵌套、排除、git 文件标记、纯清单项目、monorepo 工作区、仓库内子目录不误判、普通目录链收敛），
 以及 `vcs` 模块（git status 重命名/未跟踪解析、svn status/log XML 解析、路径映射、svn 输出按行解码
@@ -333,7 +333,7 @@ legacy 一个 svn 仓库、node_modules 下一个应被排除的假仓库）。�
 
 UI 测试自己通过「手动添加路径」把 `ext` 目录绑进默认组，不依赖手工预置的配置，
 重复执行也安全（第二次绑定会被去重）。注意 `ext` 下只有一个 Cargo crate，自动识别后绑定的
-是 `folderquicktool-native` 这个项目节点而不是 `ext` 本身，所以 `test-helpers.ts` 里
+是 `valise-native` 这个项目节点而不是 `ext` 本身，所以 `test-helpers.ts` 里
 `ensureExtBound` 会顺手确认弹出的层级选择框（`confirmRepoPickIfAny`）。写这类测试时有几个坑：
 
 - `open(entry)` 的默认视口是 **390×844**（手机尺寸），桌面布局会被裁切。必须显式给

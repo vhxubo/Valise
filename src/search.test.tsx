@@ -13,7 +13,7 @@ test("文件名结果渲染成分组段", async () => {
   expect(texts).toContain("Cargo.toml");
   expect(texts).toContain("条结果");
   // 分组段的标题是所属文件夹名（`ext` 下唯一的 crate 被自动识别成节点）。
-  expect(texts).toContain("folderquicktool-native");
+  expect(texts).toContain("valise-native");
 });
 
 test("文本结果带行号", async () => {
@@ -21,14 +21,14 @@ test("文本结果带行号", async () => {
   await ensureExtBound(app);
 
   // 先只选中这个文件夹再搜：文本搜索比 fd 贵得多，别让本地配置里其它大目录拖慢用例。
-  await app.press("id:folder-folderquicktool-native");
+  await app.press("id:folder-valise-native");
   await app.waitUntil(
-    () => app.texts().join("\n").includes("选中文件夹：folderquicktool-native"),
+    () => app.texts().join("\n").includes("选中文件夹：valise-native"),
     { timeout: 8000 },
   );
 
   await app.press("文本");
-  await app.type("id:search-input", "folderquicktool-native");
+  await app.type("id:search-input", "valise-native");
   await app.press("id:search-button");
   await app.waitUntil(() => /:\d+/.test(app.texts().join("\n")), { timeout: 25000 });
 

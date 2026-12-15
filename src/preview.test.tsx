@@ -81,7 +81,7 @@ test("预览面板宽度可拖动调整、限幅并写入布局偏好", async ()
   const wider = app.layout("id:preview-pane")?.width ?? 0;
   if (wider <= 580) throw new Error(`向左拖 80 后预览宽度为 ${wider}`);
   await app.wait(500);
-  const rawAfterDrag = app.storage()["fqt.ui.v1"] ?? "";
+  const rawAfterDrag = app.storage()["valise.ui.v1"] ?? "";
   if (!rawAfterDrag.includes('"previewWidth":')) {
     throw new Error(`拖动后偏好里没有 previewWidth：${rawAfterDrag}（宽度 ${wider}）`);
   }
@@ -111,7 +111,7 @@ test("启动时从布局偏好恢复预览宽度", async () => {
   const app = await open("../App.tsx", {
     ...DESKTOP,
     storage: {
-      "fqt.ui.v1": JSON.stringify({ sidebarOpen: true, sidebarWidth: 272, previewWidth: 620 }),
+      "valise.ui.v1": JSON.stringify({ sidebarOpen: true, sidebarWidth: 272, previewWidth: 620 }),
     },
   });
   await app.waitUntil(

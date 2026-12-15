@@ -2,7 +2,7 @@
 
 import { Scroll, Text, View } from "nsh";
 import { Button, ContextMenu, Input, MenuItem, ResizablePanel, ResizablePanelGroup } from "nsh/base";
-import type { CustomMenu } from "folderquicktool-native";
+import type { CustomMenu } from "valise-native";
 
 import type { Row, SearchTreeRow } from "../results";
 import {

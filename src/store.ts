@@ -1,7 +1,7 @@
 /** UI 状态与动作：所有对 Rust 的调用都从这里出发，组件只读信号、调动作。 */
 
 import { Storage, computed, signal } from "nsh";
-import { Fqt } from "folderquicktool-native";
+import { Valise } from "valise-native";
 import type {
   AddOutcome,
   Config,
@@ -18,7 +18,7 @@ import type {
   VcsDiffResult,
   VcsHistoryResult,
   VcsStatusResult,
-} from "folderquicktool-native";
+} from "valise-native";
 
 import {
   buildSearchTree,
@@ -168,7 +168,7 @@ export const PREVIEW_DEFAULT_WIDTH = 520;
 export const VCS_DIFF_MIN_WIDTH = 160;
 export const VCS_DIFF_MAX_WIDTH = 1600;
 export const VCS_DIFF_DEFAULT_WIDTH = 520;
-const UI_PREFS_KEY = "fqt.ui.v1";
+const UI_PREFS_KEY = "valise.ui.v1";
 
 /** 左侧栏是否展开（由标题栏开关切换）。与宽度一起记入 Storage，下次启动恢复。 */
 export const sidebarOpen = signal(true);
@@ -497,7 +497,7 @@ export async function previewRow(row: Row) {
   previewData.set(null);
   previewLoading.set(true);
   try {
-    const r = await Fqt.previewFile(row.path);
+    const r = await Valise.previewFile(row.path);
     if (seq !== previewRequestSeq) return;
     previewData.set(r);
   } catch (e) {
@@ -628,13 +628,13 @@ function applyDefaultView(value: string | undefined) {
 export async function boot() {
   try {
     await loadUiPrefs();
-    const cfg = await Fqt.loadConfig();
+    const cfg = await Valise.loadConfig();
     applyConfig(cfg);
     const startMode = normalizeDefaultMode(cfg.settings.defaultMode);
     mode.set(startMode);
     if (startMode === "vcs") vcsTab.set("worktree");
     applyDefaultView(cfg.settings.defaultView);
-    const st = await Fqt.detectTools();
+    const st = await Valise.detectTools();
     tools.set(st);
     if (!st.fd.available || !st.rg.available) {
       const missing = [!st.fd.available ? "fd" : "", !st.rg.available ? "rg" : ""]
@@ -679,12 +679,12 @@ export async function runSearch() {
   errorText.set(null);
   try {
     if (mode() === "files") {
-      const r = await Fqt.searchFiles(q, ids, folderIds);
+      const r = await Valise.searchFiles(q, ids, folderIds);
       fileResult.set(r);
       textResult.set(null);
       if (r.hits.length === 0) toast(`没有匹配「${q}」的文件名`);
     } else {
-      const r = await Fqt.searchText(q, ids, folderIds);
+      const r = await Valise.searchText(q, ids, folderIds);
       textResult.set(r);
       fileResult.set(null);
       if (r.hits.length === 0) toast(`没有匹配「${q}」的文本`);
@@ -852,7 +852,7 @@ export async function bindPaths(uris: string[], groupId: string) {
     return;
   }
   try {
-    const disc = await Fqt.discoverRepos(uris);
+    const disc = await Valise.discoverRepos(uris);
     if (disc.repoCount > 0) {
       const cfg = config();
       const groupName =
@@ -872,7 +872,7 @@ export async function bindPaths(uris: string[], groupId: string) {
       return;
     }
     // 没发现项目 / 仓库：保持旧行为，把路径本身作为普通固定文件夹绑定。
-    const out = await Fqt.addFolders(uris, groupId);
+    const out = await Valise.addFolders(uris, groupId);
     reportAddOutcome(out);
   } catch (e) {
     alert("加入文件夹失败", errText(e));
@@ -893,7 +893,7 @@ function pickerStartDir(groupId: string): string {
  */
 export async function pickFoldersInto(groupId: string) {
   try {
-    const r = await Fqt.pickFolders(pickerStartDir(groupId));
+    const r = await Valise.pickFolders(pickerStartDir(groupId));
     if (r.cancelled || r.paths.length === 0) return;
     await bindPaths(r.paths, groupId);
   } catch (e) {
@@ -930,7 +930,7 @@ export async function commitRepoPick() {
     return;
   }
   try {
-    const out = await Fqt.addRepos(chosen, st.groupId);
+    const out = await Valise.addRepos(chosen, st.groupId);
     repoPick.set(null);
     repoChecked.set([]);
     repoExpanded.set([]);
@@ -1044,7 +1044,7 @@ export async function toggleGroupActive(groupId: string) {
     next = [...cfg.activeGroups, groupId];
   }
   try {
-    applyConfig(await Fqt.setActiveGroups(next));
+    applyConfig(await Valise.setActiveGroups(next));
     reloadVcsIfActive();
   } catch (e) {
     toast(errText(e), "error");
@@ -1055,7 +1055,7 @@ export async function activateAllGroups() {
   const cfg = config();
   if (!cfg) return;
   try {
-    applyConfig(await Fqt.setActiveGroups(cfg.groups.map((g) => g.id)));
+    applyConfig(await Valise.setActiveGroups(cfg.groups.map((g) => g.id)));
     reloadVcsIfActive();
   } catch (e) {
     toast(errText(e), "error");
@@ -1064,7 +1064,7 @@ export async function activateAllGroups() {
 
 export async function createGroup(name: string) {
   try {
-    applyConfig(await Fqt.createGroup(name));
+    applyConfig(await Valise.createGroup(name));
     toast(`已创建分组「${name}」`);
   } catch (e) {
     alert("新建分组失败", errText(e));
@@ -1073,7 +1073,7 @@ export async function createGroup(name: string) {
 
 export async function renameGroup(groupId: string, name: string) {
   try {
-    applyConfig(await Fqt.renameGroup(groupId, name));
+    applyConfig(await Valise.renameGroup(groupId, name));
     toast("分组已重命名");
   } catch (e) {
     alert("重命名失败", errText(e));
@@ -1082,7 +1082,7 @@ export async function renameGroup(groupId: string, name: string) {
 
 export async function deleteGroup(groupId: string) {
   try {
-    applyConfig(await Fqt.deleteGroup(groupId));
+    applyConfig(await Valise.deleteGroup(groupId));
     toast("分组已删除");
     reloadVcsIfActive();
   } catch (e) {
@@ -1092,7 +1092,7 @@ export async function deleteGroup(groupId: string) {
 
 export async function renameFolder(folderId: string, name: string) {
   try {
-    applyConfig(await Fqt.renameFolder(folderId, name));
+    applyConfig(await Valise.renameFolder(folderId, name));
     toast("文件夹已重命名");
   } catch (e) {
     alert("重命名失败", errText(e));
@@ -1101,7 +1101,7 @@ export async function renameFolder(folderId: string, name: string) {
 
 export async function removeFolder(folderId: string) {
   try {
-    applyConfig(await Fqt.removeFolder(folderId));
+    applyConfig(await Valise.removeFolder(folderId));
     toast("已移除该文件夹");
     reloadVcsIfActive();
   } catch (e) {
@@ -1111,7 +1111,7 @@ export async function removeFolder(folderId: string) {
 
 export async function moveFolder(folderId: string, groupId: string) {
   try {
-    applyConfig(await Fqt.moveFolder(folderId, groupId));
+    applyConfig(await Valise.moveFolder(folderId, groupId));
     toast("已移动到新分组");
     reloadVcsIfActive();
   } catch (e) {
@@ -1121,8 +1121,8 @@ export async function moveFolder(folderId: string, groupId: string) {
 
 export async function saveSettings(settings: Settings) {
   try {
-    applyConfig(await Fqt.updateSettings(settings));
-    const st = await Fqt.detectTools();
+    applyConfig(await Valise.updateSettings(settings));
+    const st = await Valise.detectTools();
     tools.set(st);
     applyDefaultView(settings.defaultView);
     const targetMode = normalizeDefaultMode(settings.defaultMode);
@@ -1139,7 +1139,7 @@ export async function saveSettings(settings: Settings) {
 
 export async function saveMenus(menus: CustomMenu[]) {
   try {
-    applyConfig(await Fqt.saveMenus(menus));
+    applyConfig(await Valise.saveMenus(menus));
     toast("右键菜单已保存");
     showSettings.set(false);
   } catch (e) {
@@ -1195,7 +1195,7 @@ export async function loadVcs() {
   treeCollapsed.set({});
   try {
     if (tab === "worktree") {
-      const r = await Fqt.vcsStatus(ids, folderIds);
+      const r = await Valise.vcsStatus(ids, folderIds);
       if (seq !== vcsRequestSeq) return;
       vcsStatus.set(r);
       vcsHistory.set(null);
@@ -1203,7 +1203,7 @@ export async function loadVcs() {
       const first = firstVisibleChange(r, filter, vcsExcludedStatuses());
       if (first) selectVcsChange(first);
     } else {
-      const r = await Fqt.vcsHistory(ids, folderIds, vcsHistoryLimit());
+      const r = await Valise.vcsHistory(ids, folderIds, vcsHistoryLimit());
       if (seq !== vcsRequestSeq) return;
       vcsHistory.set(r);
       vcsStatus.set(null);
@@ -1305,7 +1305,7 @@ export async function selectVcsChange(change: VcsChange) {
   vcsDiffLoading.set(true);
   try {
     const scope = change.commitId ? "commit" : "worktree";
-    const r = await Fqt.vcsDiff(
+    const r = await Valise.vcsDiff(
       change.repoKind,
       change.repoRoot,
       change.path,
@@ -1401,7 +1401,7 @@ export function isVcsSelected(change: VcsChange): boolean {
 /** 按配置打开文件（默认 winc，可在设置里切回系统默认程序）；文件夹走资源管理器。 */
 export async function openPath(path: string) {
   try {
-    const r = await Fqt.openPath(path);
+    const r = await Valise.openPath(path);
     toast(r.message);
   } catch (e) {
     alert("打开失败", errText(e));
@@ -1420,7 +1420,7 @@ export async function openPaths(paths: string[]) {
     return;
   }
   try {
-    const r = await Fqt.openPaths(unique);
+    const r = await Valise.openPaths(unique);
     toast(r.message);
   } catch (e) {
     alert("打开失败", errText(e));
@@ -1468,7 +1468,7 @@ export async function openSelectedRows() {
 
 export async function openInPowerShell(path: string) {
   try {
-    const r = await Fqt.openInPowershell(path);
+    const r = await Valise.openInPowershell(path);
     toast(r.message);
   } catch (e) {
     alert("PowerShell 打开失败", errText(e));
@@ -1477,7 +1477,7 @@ export async function openInPowerShell(path: string) {
 
 export async function openElevated(path: string) {
   try {
-    const r = await Fqt.openElevated(path);
+    const r = await Valise.openElevated(path);
     toast(r.message);
   } catch (e) {
     alert("管理员打开被拒绝", errText(e));
@@ -1486,7 +1486,7 @@ export async function openElevated(path: string) {
 
 export async function copyPath(path: string) {
   try {
-    const r = await Fqt.copyPath(path);
+    const r = await Valise.copyPath(path);
     toast(r.message);
   } catch (e) {
     alert("复制失败", errText(e));
@@ -1495,7 +1495,7 @@ export async function copyPath(path: string) {
 
 export async function reveal(path: string) {
   try {
-    const r = await Fqt.reveal(path);
+    const r = await Valise.reveal(path);
     toast(r.message);
   } catch (e) {
     alert("打开目录失败", errText(e));
@@ -1511,7 +1511,7 @@ export async function runCustomMenu(
   line: number,
 ) {
   try {
-    const r = await Fqt.runMenu(menuId, targetKind, path, groupName, folderName, line);
+    const r = await Valise.runMenu(menuId, targetKind, path, groupName, folderName, line);
     toast(r.message);
   } catch (e) {
     alert("自定义菜单执行失败", errText(e));
