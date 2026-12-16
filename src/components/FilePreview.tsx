@@ -41,39 +41,38 @@ import {
 } from "../store";
 import { cls, fileNameOf, formatBytes, isDoubleClick } from "../ui";
 import { formatTimestamp } from "../vcs";
+import { AgentMenu } from "./AgentMenu";
 import { FileIcon, FolderIcon } from "./FileIcon";
+import { GLYPH, IconButton } from "./IconButton";
+import { tip } from "../tip";
 
 const DIR_MENU_ITEM =
   "rounded-(--z-6) px-(--z-10) py-(--z-4) text-(length:--z-12) text-popover-foreground hover:bg-accent focus:bg-accent active:bg-accent/70";
 const DIR_MENU_ITEM_DANGER = `${DIR_MENU_ITEM} text-destructive`;
 
-/** 预览区顶部的小按钮（打开 / 所在目录 / 复制路径）。 */
+/** 预览区顶部的小图标按钮（打开 / 所在目录 / 复制路径）。 */
 function ActionButton(props: {
+  glyph: string;
   label: string;
   testID: string;
   primary?: boolean;
   onPress: () => void;
 }) {
   return (
-    <View
+    <IconButton
       testID={props.testID}
+      glyph={props.glyph}
+      label={props.label}
+      size={12}
+      tone={props.primary ? "onPrimary" : "muted"}
       class={cls(
-        "shrink-0 rounded-(--z-4) px-(--z-6) py-px active:opacity-80",
+        "size-(--z-20) shrink-0 rounded-(--z-4) active:opacity-80",
         props.primary
           ? "bg-primary hover:bg-primary/90"
           : "border border-border bg-background hover:bg-accent active:bg-accent/70",
       )}
       onPress={props.onPress}
-    >
-      <Text
-        class={cls(
-          "text-(length:--z-10)",
-          props.primary ? "font-medium text-primary-foreground" : "text-muted-foreground",
-        )}
-      >
-        {props.label}
-      </Text>
-    </View>
+    />
   );
 }
 
@@ -107,40 +106,30 @@ function MarkdownModeToggle() {
       testID="markdown-mode-toggle"
       class="flex-row shrink-0 items-center rounded-(--z-4) border border-border p-px"
     >
-      <View
+      <IconButton
         testID="preview-mode-rendered"
+        glyph={GLYPH.preview}
+        label="预览"
+        size={11}
+        tone={rendered() ? "onPrimary" : "muted"}
         class={cls(
-          "rounded-(--z-3) px-(--z-6) py-px active:opacity-80",
+          "size-(--z-20) rounded-(--z-3) active:opacity-80",
           rendered() ? "bg-primary" : "hover:bg-accent",
         )}
         onPress={() => setMarkdownViewMode("rendered")}
-      >
-        <Text
-          class={cls(
-            "text-(length:--z-10)",
-            rendered() ? "font-medium text-primary-foreground" : "text-muted-foreground",
-          )}
-        >
-          预览
-        </Text>
-      </View>
-      <View
+      />
+      <IconButton
         testID="preview-mode-source"
+        glyph={GLYPH.source}
+        label="源码"
+        size={10}
+        tone={!rendered() ? "onPrimary" : "muted"}
         class={cls(
-          "rounded-(--z-3) px-(--z-6) py-px active:opacity-80",
+          "size-(--z-20) rounded-(--z-3) active:opacity-80",
           !rendered() ? "bg-primary" : "hover:bg-accent",
         )}
         onPress={() => setMarkdownViewMode("source")}
-      >
-        <Text
-          class={cls(
-            "text-(length:--z-10)",
-            !rendered() ? "font-medium text-primary-foreground" : "text-muted-foreground",
-          )}
-        >
-          源码
-        </Text>
-      </View>
+      />
     </View>
   );
 }
@@ -222,7 +211,7 @@ function DirEntryRow(props: {
   const row = (
     <View
       testID={props.testID}
-      tooltip={e().path}
+      tooltip={tip(e().path)}
       class={cls(
         "h-(--z-28) flex-row items-center gap-(--z-6) rounded-(--z-4) px-(--z-6)",
         props.selected?.()
@@ -275,6 +264,7 @@ function DirEntryRow(props: {
       onClose={later.flush}
       trigger={row}
     >
+      <AgentMenu itemClass={DIR_MENU_ITEM} paths={() => [e().path]} />
       <MenuItem class={DIR_MENU_ITEM} onSelect={() => later.set(() => askRename(e().path, e().name))}>
         <Text class="text-(length:--z-12)">重命名…</Text>
       </MenuItem>
@@ -314,9 +304,15 @@ export function DirBrowsePane() {
               {d()?.name || fileNameOf(path())}
             </Text>
           </View>
-          <ActionButton testID="dir-up" label="上级" onPress={() => void browseUp()} />
+          <ActionButton
+            testID="dir-up"
+            glyph={GLYPH.up}
+            label="上级"
+            onPress={() => void browseUp()}
+          />
           <ActionButton
             testID="browse-open"
+            glyph={GLYPH.open}
             label="打开"
             primary
             onPress={() => {
@@ -326,6 +322,7 @@ export function DirBrowsePane() {
           />
           <ActionButton
             testID="browse-reveal"
+            glyph={GLYPH.scope}
             label="所在目录"
             onPress={() => {
               const p = path();
@@ -334,6 +331,7 @@ export function DirBrowsePane() {
           />
           <ActionButton
             testID="browse-copy"
+            glyph={GLYPH.copy}
             label="复制路径"
             onPress={() => {
               const p = path();
@@ -343,7 +341,7 @@ export function DirBrowsePane() {
         </View>
         <Text
           testID="browse-path"
-          tooltip={path()}
+          tooltip={tip(path())}
           class="text-(length:--z-10) text-muted-foreground truncate"
         >
           {path()}
@@ -403,12 +401,7 @@ export function ChildDirPane() {
       {browseChildLoading() && !c() ? (
         <Placeholder testID="child-loading" glyph="…" title="正在读取子目录…" hint="" />
       ) : !c() ? (
-        <Placeholder
-          testID="child-empty"
-          glyph="›"
-          title="选择子文件夹"
-          hint="在左侧单击文件夹查看它的下级内容；单击文件在这里预览。"
-        />
+        <Placeholder testID="child-empty" glyph="›" title="选择子文件夹" hint="" />
       ) : c()!.kind !== "directory" ? (
         <Placeholder
           testID="child-missing"
@@ -496,7 +489,7 @@ export function FileContentPane() {
           testID="preview-directory"
           glyph="▸"
           title="文件夹"
-          hint={`文件夹 · ${data.entries?.length ?? 0} 项。在左侧单击该文件夹条目可进入浏览。`}
+          hint={`${data.entries?.length ?? 0} 项 · 在左侧进入浏览`}
         />
       );
     }
@@ -602,7 +595,7 @@ export function FileContentPane() {
           testID="preview-binary"
           glyph="01"
           title="二进制文件"
-          hint="无法以文本形式预览，双击结果行或用上方「打开」查看。"
+          hint="无法以文本形式预览。"
         />
       );
     }
@@ -634,7 +627,7 @@ export function FileContentPane() {
           </View>
           <View
             testID="preview-close"
-            tooltip="关闭预览"
+            tooltip={tip("关闭预览")}
             class="size-(--z-20) shrink-0 items-center justify-center rounded-(--z-4) hover:bg-accent active:bg-accent/70"
             onPress={() => closePreview()}
           >
@@ -644,7 +637,7 @@ export function FileContentPane() {
 
         <Text
           testID="preview-path"
-          tooltip={t()?.path ?? ""}
+          tooltip={tip(t()?.path ?? "")}
           class="text-(length:--z-10) text-muted-foreground truncate"
         >
           {t()?.path ?? ""}
@@ -672,6 +665,7 @@ export function FileContentPane() {
           </Text>
           <ActionButton
             testID="preview-open"
+            glyph={GLYPH.open}
             label="打开"
             primary
             onPress={() => {
@@ -681,6 +675,7 @@ export function FileContentPane() {
           />
           <ActionButton
             testID="preview-reveal"
+            glyph={GLYPH.scope}
             label="所在目录"
             onPress={() => {
               const path = t()?.path;
@@ -689,6 +684,7 @@ export function FileContentPane() {
           />
           <ActionButton
             testID="preview-copy"
+            glyph={GLYPH.copy}
             label="复制路径"
             onPress={() => {
               const path = t()?.path;

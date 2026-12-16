@@ -36,7 +36,7 @@ test("Ctrl 多选后出现一起打开的入口与右键菜单项", async () => 
   await app.keyboard.up("ctrl");
 
   await app.waitUntil(() => app.texts().includes("已选 2 项"), { timeout: 8000 });
-  expect(app.texts().join("\n")).toContain("打开到 winc（2）");
+  expect(app.accessibility("id:open-selected")?.label).toBe("打开到 winc（2）");
 
   // 右键已多选中的行：菜单首项变成「打开选中的 2 个文件」。
   await app.rightClick("id:result-Cargo.toml");
@@ -58,14 +58,14 @@ test("Shift 连选一段，单选时不显示一起打开按钮", async () => {
   // 普通点击：只选一行，不显示「打开到 winc」。
   await app.press("id:result-Cargo.lock");
   await app.waitUntil(() => app.texts().includes("已选 1 项"), { timeout: 8000 });
-  expect(app.texts().join("\n")).not.toContain("打开到 winc（2）");
+  expect(app.accessibility("id:open-selected")).toBeNull();
 
   // Shift 连选到另一行：两行都选中。
   await app.keyboard.down("shift");
   await app.press("id:result-Cargo.toml");
   await app.keyboard.up("shift");
   await app.waitUntil(() => app.texts().includes("已选 2 项"), { timeout: 8000 });
-  expect(app.texts().join("\n")).toContain("打开到 winc（2）");
+  expect(app.accessibility("id:open-selected")?.label).toBe("打开到 winc（2）");
 });
 
 test("普通点击多选中的某一行会收拢成单选", async () => {
@@ -80,5 +80,5 @@ test("普通点击多选中的某一行会收拢成单选", async () => {
 
   await app.press("id:result-Cargo.lock");
   await app.waitUntil(() => app.texts().includes("已选 1 项"), { timeout: 8000 });
-  expect(app.texts().join("\n")).not.toContain("打开到 winc（2）");
+  expect(app.accessibility("id:open-selected")).toBeNull();
 });

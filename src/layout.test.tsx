@@ -51,17 +51,22 @@ test("标题栏承载模式切换、搜索框与右侧功能入口", async () =>
     expect(l.y).toBeGreaterThanOrEqual(bar.y - 2);
     expect(l.y + l.height).toBeLessThanOrEqual(bar.y + bar.height + 2);
   }
-  // 从左到右依次排开，搜索框吃掉中间剩余宽度。
+  // 从左到右依次排开：搜索胶囊定宽居中，两侧空出对称的标题栏空白用于拖动窗口。
   expect(seg.x).toBeGreaterThan(toggle.x + toggle.width - 2);
   expect(input.x).toBeGreaterThan(seg.x + seg.width - 2);
   expect(input.width).toBeGreaterThan(200);
+  expect(input.width).toBeLessThanOrEqual(350);
+  const capsule = app.layout("id:search-bar")!;
+  expect(capsule.width).toBeLessThanOrEqual(380);
+  expect(Math.abs(capsule.x + capsule.width / 2 - (bar.x + bar.width / 2))).toBeLessThan(100);
   expect(button.x).toBeGreaterThan(input.x + input.width - 2);
   expect(settings.x).toBeGreaterThan(button.x + button.width - 2);
+  expect(settings.x - (button.x + button.width)).toBeGreaterThan(120);
 
   // 工具状态已移到标题栏右侧，设置入口不再在侧栏底部重复出现。
   expect(app.shows("id:title-tool-fd")).toBe(true);
   expect(app.shows("id:title-tool-rg")).toBe(true);
-  expect(app.texts().filter((t) => t === "设置").length).toBe(1);
+  expect(app.accessibility("id:titlebar-settings")?.label).toBe("设置");
   // 主区域头部只剩一行上下文工具条，不再重复放模式切换。
   expect(app.count("id:mode-files")).toBe(1);
 });
@@ -128,33 +133,27 @@ test("侧栏开关与宽度写入 Storage，并在下次启动时恢复", async 
   });
 });
 
-test("底部状态条提示文案：变更 / 搜索模式与加载中取消", async () => {
+test("底部状态条提示：变更 / 搜索模式与加载中取消", async () => {
   const app = await boot();
   // 默认变更工作区不自动扫描：显示空态引导与提示，不铺全部变更。
   await app.waitUntil(
-    () =>
-      app
-        .texts()
-        .join("\n")
-        .includes("未选择文件夹 · 在左侧选择文件夹查看变更"),
+    () => app.accessibility("id:status-mode")?.label === "未选择文件夹",
     { timeout: 10000 },
   );
   expect(app.shows("id:vcs-guide")).toBe(true);
 
   await ensureExtBound(app);
   await findCargo(app);
-  expect(app.texts().join("\n")).toContain(
-    "单击预览 · 双击打开 · Ctrl/Shift 多选 · ↑↓ 选择 · Enter 打开 · 右键更多",
-  );
+  expect(app.accessibility("id:status-help")?.label).toBe("操作说明");
 
-  // 宽泛查询触发加载中状态：出现「取消」，点击后立即恢复提示并提示已取消。
+  // 宽泛查询触发加载中状态：出现取消图标，点击后立即恢复并提示已取消。
   await app.clear("id:search-input");
   await app.type("id:search-input", "*");
   await app.press("id:search-button");
   await app.waitUntil(() => app.shows("id:status-cancel"), { timeout: 8000 });
   await app.press("id:status-cancel");
   await app.waitUntil(() => app.texts().includes("已取消"), { timeout: 8000 });
-  expect(app.texts().join("\n")).toContain("单击预览 · 双击打开");
+  expect(app.accessibility("id:status-help")?.label).toBe("操作说明");
   // 旧请求稍后返回也不能回填结果（仍是取消前的 2 条 Cargo 结果）。
   await app.wait(800);
   expect(app.texts().join("\n")).toContain("2 条结果");

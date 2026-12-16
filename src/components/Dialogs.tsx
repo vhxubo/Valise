@@ -22,6 +22,7 @@ import {
   zipProgressOpen,
 } from "../store";
 import { CENTER_LAYER_STYLE, cls, shortPath } from "../ui";
+import { tip } from "../tip";
 
 const CARD = "w-[520px] gap-3 rounded-xl border border-border bg-card p-3 shadow-2xl";
 
@@ -211,7 +212,7 @@ function ZipProgressBox() {
         <Text
           testID="zip-progress-current"
           class="text-[11px] text-muted-foreground truncate"
-          tooltip={current()}
+          tooltip={tip(current())}
         >
           {current()}
         </Text>

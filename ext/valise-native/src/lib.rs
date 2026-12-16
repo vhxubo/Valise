@@ -10,6 +10,7 @@
 //! * `vcs`     —— git / svn 的工作区状态、最近提交改动的文件列表与单文件 diff；
 //! * `shell`   —— PowerShell 打开 / 管理员提权 / 打开所在目录 / 复制路径；
 //! * `archive` —— 目录压缩为 zip（包内不套目录名）；
+//! * `agents`  —— 右键「发送到 Agent」：把选中文件 / 文件夹加入 WorkBuddy / WorkBuddy AI 的输入框；
 //! * `menu`    —— 自定义右键菜单的占位符替换与执行；
 //! * `sysproc` —— 子进程封装（隐藏控制台窗口、捕获输出）；
 //! * `tools`   —— `fd.exe` / `rg.exe` 的定位与版本探测；
@@ -20,6 +21,7 @@
 
 use nsh_core::prelude::*;
 
+mod agents;
 mod archive;
 mod config;
 mod menu;
@@ -408,6 +410,19 @@ impl Valise {
     /// 关闭指定会话并结束其进程树。
     pub async fn terminal_close(id: String) -> Result<(), String> {
         off(move || terminal::close(&id)).await
+    }
+
+    /// 列出右键「发送到 Agent」可用的桌面 Agent（WorkBuddy / WorkBuddy AI，含本机是否可用）。
+    pub async fn list_agents() -> Result<Vec<AgentInfo>, String> {
+        off(|| Ok(agents::list())).await
+    }
+
+    /// 把选中的文件 / 文件夹加入指定 Agent 的新任务输入框，不自动发送，等用户输入指示词。
+    pub async fn send_to_agent(
+        agent_id: String,
+        paths: Vec<String>,
+    ) -> Result<ActionOutcome, String> {
+        off(move || agents::send(&agent_id, &paths)).await
     }
 
     /// 执行一条自定义右键菜单项。

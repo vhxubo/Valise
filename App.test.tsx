@@ -15,17 +15,16 @@ test("主界面渲染", async () => {
   // 侧栏底部导入入口已移除：加文件夹走分组卡片的「+」或右键菜单。
   expect(texts).not.toContain("点击选择，或拖入文件夹");
   expect(texts).not.toContain("支持多选");
-  // 右侧默认停在「变更工作区」：按钮是「刷新」，第二行有工作区 / 历史切换。
-  expect(texts).toContain("刷新");
-  expect(texts).toContain("工作区");
-  expect(texts).toContain("git / svn · 工作区状态");
+  // 功能入口已图标化：按钮说明走 tooltip / 无障碍名。
+  expect(app.accessibility("id:search-button")?.label).toBe("刷新");
+  expect(app.accessibility("id:vcs-tab-worktree")?.label).toBe("工作区");
+  expect(app.accessibility("id:mode-hint")?.label).toBe("git / svn · 工作区状态");
 
-  // 「变更」按钮排在模式切换的首位。
-  const list = app.texts();
-  const iVcs = list.indexOf("变更");
-  const iFiles = list.indexOf("文件名");
-  const iText = list.indexOf("文本");
-  expect(iVcs >= 0 && iVcs < iFiles && iFiles < iText).toBe(true);
+  // 「变更」图标排在模式切换的首位。
+  const xVcs = app.layout("id:mode-vcs")!.x;
+  const xFiles = app.layout("id:mode-files")!.x;
+  const xText = app.layout("id:mode-text")!.x;
+  expect(xVcs < xFiles && xFiles < xText).toBe(true);
 });
 
 test("页面缩放快捷键与底部状态栏缩放控件", async () => {
@@ -48,20 +47,20 @@ test("页面缩放快捷键与底部状态栏缩放控件", async () => {
   // 内容区仍铺满可用区域；缩放通过主题 token 放大字号/间距，而不是 transform 拉伸。
   const surface = app.layout("id:zoom-surface")!;
   expect(app.layout("id:zoom-content")!.width).toBe(surface.width);
-  const baseFont = app.spanStyle("text:展示").fontSize;
+  const baseFont = app.spanStyle("id:group-default >> text:默认").fontSize;
   const baseSidebar = app.layout("id:sidebar")!.width;
   const basePane = app.layout("id:search-pane")!.width;
 
   await app.keyboard.press("ctrl+plus");
   await app.waitUntil(() => app.texts().includes("110%"), { timeout: 5000 });
   expect(app.layout("id:zoom-content")!.width).toBe(surface.width);
-  expect(Math.round(app.spanStyle("text:展示").fontSize * 10) / 10).toBe(Math.round(baseFont * 1.1 * 10) / 10);
+  expect(Math.round(app.spanStyle("id:group-default >> text:默认").fontSize * 10) / 10).toBe(Math.round(baseFont * 1.1 * 10) / 10);
   // 侧栏宽度随缩放变大，右侧区域相应变窄；标题栏不参与缩放。
   expect(app.layout("id:sidebar")!.width).toBeGreaterThan(baseSidebar + 20);
   expect(app.layout("id:search-pane")!.width).toBeLessThan(basePane - 20);
   expect(app.layout("id:app-titlebar")!.height).toBe(32);
   // 标题栏里的模式切换不参与缩放：110% 时仍是 11px。
-  expect(app.spanStyle("id:mode-files >> text:文件名").fontSize).toBe(11);
+  expect(app.spanStyle("id:mode-files >> text:▤").fontSize).toBe(11);
   // 控件在状态条内，跟随内容区缩放：110% 时字号也放大到 11px。
   expect(app.spanStyle("id:zoom-reset >> text:110%").fontSize).toBe(11);
   const saved = JSON.parse(app.storage()["valise.ui.v1"] ?? "{}") as { zoom?: number };
@@ -69,15 +68,15 @@ test("页面缩放快捷键与底部状态栏缩放控件", async () => {
   await app.keyboard.press("ctrl+minus");
   await app.waitUntil(() => app.texts().includes("100%"), { timeout: 5000 });
   expect(app.layout("id:zoom-content")!.width).toBe(surface.width);
-  expect(app.spanStyle("text:展示").fontSize).toBe(baseFont);
+  expect(app.spanStyle("id:group-default >> text:默认").fontSize).toBe(baseFont);
   expect(app.layout("id:sidebar")!.width).toBe(baseSidebar);
 
   await app.press("id:zoom-in");
   await app.waitUntil(() => app.texts().includes("110%"), { timeout: 5000 });
-  expect(Math.round(app.spanStyle("text:展示").fontSize * 10) / 10).toBe(Math.round(baseFont * 1.1 * 10) / 10);
+  expect(Math.round(app.spanStyle("id:group-default >> text:默认").fontSize * 10) / 10).toBe(Math.round(baseFont * 1.1 * 10) / 10);
   await app.press("id:zoom-out");
   await app.waitUntil(() => app.texts().includes("100%"), { timeout: 5000 });
-  expect(app.spanStyle("text:展示").fontSize).toBe(baseFont);
+  expect(app.spanStyle("id:group-default >> text:默认").fontSize).toBe(baseFont);
 
   // 切到文件名模式后，控件同样嵌在那一模式的底部状态条右端。
   await app.press("文件名");
@@ -92,11 +91,11 @@ test("可以切换搜索模式与分组方式", async () => {
   const app = await open("./App.tsx", { width: 1280, height: 820 });
   await app.waitFor("id:groups-toggle-all", { timeout: 10000 });
   await app.press("文本");
-  expect(app.texts().join("\n")).toContain("rg · 文本内容");
+  expect(app.accessibility("id:mode-hint")?.label).toBe("rg · 文本内容");
   await app.press("后缀");
-  expect(app.texts().join("\n")).toContain("范围：生效分组（全部）");
+  expect(app.accessibility("id:scope-label")?.label).toBe("范围：生效分组（全部）");
   await app.press("文件名");
-  expect(app.texts().join("\n")).toContain("fd · 文件名 / 通配符");
+  expect(app.accessibility("id:mode-hint")?.label).toBe("fd · 文件名 / 通配符");
   await app.press("变更");
-  expect(app.texts().join("\n")).toContain("git / svn · 工作区状态");
+  expect(app.accessibility("id:mode-hint")?.label).toBe("git / svn · 工作区状态");
 });

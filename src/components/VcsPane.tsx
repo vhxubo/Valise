@@ -54,17 +54,27 @@ import {
   vcsVisibleCommits,
   vcsWorktreeSections,
   viewMode,
+  zipDir,
 } from "../store";
 import { cls, formatElapsed, isDoubleClick, shortPath } from "../ui";
+import { AgentMenu } from "./AgentMenu";
 import { FileIcon } from "./FileIcon";
+import { GLYPH, IconBadge, IconButton } from "./IconButton";
 import { TreeGuides } from "./Tree";
 import { ZoomControl } from "./ZoomControl";
 import { vcsRowMenu, type ChangeTreeRow, type DiffLineKind, type VcsRowMenuItem } from "../vcs";
 import { formatTimestamp } from "../vcs";
+import { tip } from "../tip";
 
 const POPUP = "min-w-(--z-208) rounded-(--z-8) border border-border bg-popover p-(--z-4) shadow-xl";
 const ITEM =
   "rounded-(--z-6) px-(--z-10) py-(--z-4) text-(length:--z-12) text-popover-foreground hover:bg-accent focus:bg-accent active:bg-accent/70";
+
+const ACTION_GLYPH: Record<string, string> = {
+  stage: GLYPH.stage,
+  unstage: GLYPH.unstage,
+  discard: GLYPH.discard,
+};
 
 /** 状态码配色：修改琥珀、新增绿、删除红、重命名蓝、未跟踪灰、冲突红。 */
 function statusTone(status: string): string {
@@ -139,7 +149,7 @@ function ChangeRow(props: { change: () => VcsChange; guides?: number }) {
           {props.guides ? <TreeGuides count={props.guides} /> : null}
           <View
             testID={`vcs-row-${c().name}`}
-            tooltip={c().path}
+            tooltip={tip(c().path)}
             class={cls(
               "flex-1 flex-row items-center gap-(--z-6) rounded-(--z-6) border px-(--z-4) py-(--z-3)",
               props.guides ? "px-(--z-4)" : "px-(--z-6)",
@@ -193,6 +203,7 @@ function ChangeRow(props: { change: () => VcsChange; guides?: number }) {
       <MenuItem class={ITEM} onSelect={() => openInPowerShell(c().path)}>
         <Text class="text-(length:--z-12)">PowerShell 打开</Text>
       </MenuItem>
+      {!c().commitId ? <AgentMenu itemClass={ITEM} paths={() => [c().path]} /> : null}
       <MenuItem class={ITEM} onSelect={() => openElevated(c().path)}>
         <Text class="text-(length:--z-12)">管理员打开（白名单校验）</Text>
       </MenuItem>
@@ -230,14 +241,15 @@ function ChangeRow(props: { change: () => VcsChange; guides?: number }) {
   );
 }
 
-/** 变更文件树里的目录行（点击折叠 / 展开）。 */
+/** 变更文件树里的目录行（点击折叠 / 展开，右键目录操作）。 */
 function ChangeTreeDirRow(props: { node: () => ChangeTreeRow }) {
   const n = props.node;
-  return (
+  const row = (
     <View class="flex-row items-stretch" style={{ minWidth: 0 }}>
       {n().depth > 0 ? <TreeGuides count={n().depth} /> : null}
       <View
         testID={`vcs-tree-${n().label}`}
+        tooltip={tip(n().path)}
         class="flex-1 flex-row items-center gap-(--z-6) rounded-(--z-6) px-(--z-4) py-(--z-2) hover:bg-accent/50"
         style={{ minWidth: 0 }}
         onPress={() => toggleTreeCollapsed(n().key)}
@@ -251,6 +263,24 @@ function ChangeTreeDirRow(props: { node: () => ChangeTreeRow }) {
         </View>
       </View>
     </View>
+  );
+  // 没有绝对路径（后端未给 rootPath）时不挂右键菜单，避免对空路径执行目录操作。
+  if (!n().path) return row;
+  return (
+    <ContextMenu popupClass={POPUP} trigger={row}>
+      <MenuItem class={ITEM} onSelect={() => openInPowerShell(n().path)}>
+        <Text class="text-(length:--z-12)">PowerShell 打开</Text>
+      </MenuItem>
+      <MenuItem class={ITEM} onSelect={() => void zipDir(n().path)}>
+        <Text class="text-(length:--z-12)">压缩到 zip</Text>
+      </MenuItem>
+      <MenuItem class={ITEM} onSelect={() => reveal(n().path)}>
+        <Text class="text-(length:--z-12)">打开所在目录</Text>
+      </MenuItem>
+      <MenuItem class={ITEM} onSelect={() => copyPath(n().path)}>
+        <Text class="text-(length:--z-12)">复制路径</Text>
+      </MenuItem>
+    </ContextMenu>
   );
 }
 
@@ -527,10 +557,15 @@ function DiffPanel() {
             <Text class="text-(length:--z-15) text-muted-foreground">±</Text>
           </View>
           <Text class="text-(length:--z-12) font-medium text-foreground">选择左侧文件查看 diff</Text>
-          <Text class="max-w-(--z-340) text-center text-(length:--z-10) leading-relaxed text-muted-foreground">
-            {vcsTab() === "worktree"
-              ? "工作区页列出未提交的修改；单击文件在这里预览 diff，双击或点「打开」用编辑器打开。"
-              : "历史页列出最近提交改动的文件；单击文件看它在那次提交里的改动，双击或点「打开」打开文件。"}
+          <Text
+            tooltip={tip(
+              vcsTab() === "worktree"
+                ? "工作区页列出未提交的修改；单击文件在这里预览 diff，双击用编辑器打开。"
+                : "历史页列出最近提交改动的文件；单击文件看它在那次提交里的改动，双击打开文件。"
+            )}
+            class="max-w-(--z-340) text-center text-(length:--z-10) leading-relaxed text-muted-foreground"
+          >
+            单击文件查看改动，双击打开。
           </Text>
         </View>
       ) : (
@@ -564,10 +599,14 @@ function DiffPanel() {
                   const primary = () => action() === "stage";
                   const danger = () => action() === "discard";
                   return (
-                    <View
+                    <IconButton
                       testID={actionTestId(action())}
+                      glyph={ACTION_GLYPH[action()] ?? GLYPH.vcs}
+                      label={label()}
+                      size={12}
+                      tone={primary() ? "onPrimary" : danger() ? "danger" : "muted"}
                       class={cls(
-                        "shrink-0 rounded-(--z-4) px-(--z-6) py-(--z-2) active:opacity-80",
+                        "size-(--z-20) shrink-0 rounded-(--z-4) active:opacity-80",
                         primary()
                           ? "bg-primary hover:bg-primary/90"
                           : danger()
@@ -580,47 +619,38 @@ function DiffPanel() {
                         const c = sel();
                         if (c) handleVcsAction(c, item(), { fromHeader: true });
                       }}
-                    >
-                      <Text
-                        class={cls(
-                          "text-(length:--z-10)",
-                          primary()
-                            ? "font-medium text-primary-foreground"
-                            : danger()
-                              ? "text-destructive"
-                              : "text-muted-foreground",
-                        )}
-                      >
-                        {label()}
-                      </Text>
-                    </View>
+                    />
                   );
                 }}
               </Each>
-              <View
+              <IconButton
                 testID="vcs-open"
-                class="shrink-0 rounded-(--z-4) bg-primary px-(--z-6) py-(--z-2) hover:bg-primary/90 active:bg-primary/80"
+                glyph={GLYPH.open}
+                label="打开"
+                size={12}
+                tone="onPrimary"
+                class="size-(--z-20) shrink-0 rounded-(--z-4) bg-primary hover:bg-primary/90 active:bg-primary/80"
                 onPress={() => openVcsChange(sel()!)}
-              >
-                <Text class="text-(length:--z-10) font-medium text-primary-foreground">打开</Text>
-              </View>
-              <View
+              />
+              <IconButton
                 testID="vcs-reveal"
-                class="shrink-0 rounded-(--z-4) border border-border bg-background px-(--z-6) py-(--z-2) hover:bg-accent active:bg-accent/70"
+                glyph={GLYPH.scope}
+                label="所在目录"
+                size={12}
+                class="size-(--z-20) shrink-0 rounded-(--z-4) border border-border bg-background hover:bg-accent active:bg-accent/70"
                 onPress={() => reveal(sel()!.path)}
-              >
-                <Text class="text-(length:--z-10) text-muted-foreground">所在目录</Text>
-              </View>
-              <View
+              />
+              <IconButton
                 testID="vcs-copy"
-                class="shrink-0 rounded-(--z-4) border border-border bg-background px-(--z-6) py-(--z-2) hover:bg-accent active:bg-accent/70"
+                glyph={GLYPH.copy}
+                label="复制路径"
+                size={12}
+                class="size-(--z-20) shrink-0 rounded-(--z-4) border border-border bg-background hover:bg-accent active:bg-accent/70"
                 onPress={() => copyPath(sel()!.path)}
-              >
-                <Text class="text-(length:--z-10) text-muted-foreground">复制路径</Text>
-              </View>
+              />
             </View>
             {sel()!.relativePath !== sel()!.name || sel()!.oldRelativePath ? (
-              <Text tooltip={sel()!.path} class="text-(length:--z-10) text-muted-foreground truncate">
+              <Text tooltip={tip(sel()!.path)} class="text-(length:--z-10) text-muted-foreground truncate">
                 {sel()!.relativePath}
                 {sel()!.oldRelativePath ? `（原：${sel()!.oldRelativePath}）` : ""}
               </Text>
@@ -711,9 +741,9 @@ function VcsGuide() {
         <Text class="text-(length:--z-12) font-semibold text-foreground">
           {vcsTab() === "worktree" ? "选择一个文件夹查看变更" : "选择一个文件夹查看提交历史"}
         </Text>
-        <Text class="max-w-(--z-420) text-center text-(length:--z-11) leading-relaxed text-muted-foreground">
-          在左侧点击文件夹，只读取它的工作区改动与历史；默认不扫描全部文件夹。
-        </Text>
+          <Text class="max-w-(--z-420) text-center text-(length:--z-11) leading-relaxed text-muted-foreground">
+            在左侧点击文件夹查看，默认不扫描全部。
+          </Text>
       </View>
       {repoFolders().length > 0 ? (
         <View class="max-w-(--z-420) flex-row flex-wrap items-center justify-center gap-(--z-6)">
@@ -721,7 +751,7 @@ function VcsGuide() {
             {(f) => (
               <View
                 testID={`vcs-guide-folder-${f().name}`}
-                tooltip={f().path}
+                tooltip={tip(f().path)}
                 class="flex-row items-center gap-(--z-4) rounded-full border border-border bg-card px-(--z-8) py-(--z-2) hover:border-primary/40 hover:bg-primary/5 active:bg-primary/10"
                 onPress={() => selectFolder(f().id, false, false)}
               >
@@ -790,11 +820,11 @@ export function VcsView() {
                 return (
                   <View
                     testID={`vcs-status-${s().status}`}
-                    tooltip={
+                    tooltip={tip(
                       active()
                         ? `点击反选：隐藏「${s().text}」文件`
                         : `已反选，点击恢复显示「${s().text}」文件`
-                    }
+                    )}
                     class={cls(
                       "shrink-0 rounded-full border px-(--z-6) py-px hover:bg-accent active:bg-accent/70",
                       active()
@@ -816,14 +846,16 @@ export function VcsView() {
               }}
             </Each>
             {vcsExcludedStatuses().length > 0 ? (
-              <View
+              <IconButton
                 testID="vcs-status-reset"
-                tooltip="恢复显示全部状态"
-                class="shrink-0 rounded-full border border-primary/30 bg-primary/10 px-(--z-6) py-px hover:bg-primary/15 active:bg-primary/20"
+                glyph={GLYPH.refresh}
+                label="恢复全选"
+                tooltip={"恢复显示全部状态"}
+                size={11}
+                tone="primary"
+                class="size-(--z-20) rounded-full border border-primary/30 bg-primary/10 hover:bg-primary/15 active:bg-primary/20"
                 onPress={() => clearVcsStatusFilter()}
-              >
-                <Text class="text-(length:--z-9) font-medium text-primary">恢复全选</Text>
-              </View>
+              />
             ) : null}
             {vcsStatus() ? (
               <Text class="shrink-0 text-(length:--z-10) text-muted-foreground">
@@ -851,7 +883,7 @@ export function VcsView() {
         )}
         {warnings().length > 0 ? (
           <Text
-            tooltip={warnings().join("\n")}
+            tooltip={tip(warnings().join("\n"))}
             class="shrink-0 max-w-(--z-240) text-(length:--z-10) text-warning truncate"
           >
             {warnings()[0]}
@@ -860,44 +892,41 @@ export function VcsView() {
         ) : null}
         <View class="flex-1" />
         {query().trim() ? (
-          <View
+          <IconButton
             testID="vcs-filter-clear"
-            tooltip="清空路径筛选词"
-            class="shrink-0 flex-row items-center gap-(--z-2) rounded-full bg-primary/10 px-(--z-6) py-px hover:bg-primary/15 active:bg-primary/20"
+            glyph={GLYPH.close}
+            label={`筛选：${query().trim()}`}
+            tooltip={"清空路径筛选词"}
+            size={10}
+            tone="primary"
+            class="shrink-0 rounded-full bg-primary/10 px-(--z-6) hover:bg-primary/15 active:bg-primary/20"
             onPress={() => query.set("")}
-          >
-            <Text class="text-(length:--z-9) font-medium text-primary">筛选：{query().trim()}</Text>
-            <Text class="text-(length:--z-9) text-primary">×</Text>
-          </View>
+          />
         ) : null}
         {vcsCommitRepo() ? (
-          <View
-            testID="vcs-commit"
-            tooltip={vcsStagedCount() > 0 ? "提交已暂存的文件" : "先暂存要提交的文件"}
-            class={cls(
-              "shrink-0 rounded-(--z-4) px-(--z-6) py-px active:opacity-80",
-              vcsStagedCount() > 0
-                ? "bg-primary hover:bg-primary/90"
-                : "border border-border bg-muted opacity-60",
-            )}
-            onPress={() => {
-              if (vcsStagedCount() > 0) openCommitDialog();
-            }}
-          >
-            <Text
+          <View class="shrink-0 flex-row items-center gap-(--z-4)">
+            <IconButton
+              testID="vcs-commit"
+              glyph={GLYPH.commit}
+              label={`提交(${vcsStagedCount()})`}
+              tooltip={vcsStagedCount() > 0 ? "提交已暂存的文件" : "先暂存要提交的文件"}
+              size={12}
+              tone={vcsStagedCount() > 0 ? "onPrimary" : "muted"}
               class={cls(
-                "text-(length:--z-10)",
+                "size-(--z-20) rounded-(--z-4) active:opacity-80",
                 vcsStagedCount() > 0
-                  ? "font-medium text-primary-foreground"
-                  : "text-muted-foreground",
+                  ? "bg-primary hover:bg-primary/90"
+                  : "border border-border bg-muted opacity-60",
               )}
-            >
-              提交({vcsStagedCount()})
-            </Text>
+              onPress={() => {
+                if (vcsStagedCount() > 0) openCommitDialog();
+              }}
+            />
+            <Text class="text-(length:--z-10) text-muted-foreground">{vcsStagedCount()}</Text>
           </View>
         ) : null}
         <Text
-          tooltip={command()}
+          tooltip={tip(command())}
           class="shrink-0 max-w-(--z-200) font-mono text-(length:--z-9) text-muted-foreground/80 truncate"
         >
           {shortPath(command(), 44)}
@@ -934,37 +963,41 @@ export function VcsView() {
       {/* 底部状态条：右端放缩放控件 */}
       <View testID="status-bar" class="flex-row items-center gap-(--z-6) border-t border-border bg-card/60 px-(--z-8) py-(--z-4)">
         <View class={cls("size-(--z-6) rounded-full", vcsLoading() ? "bg-warning" : "bg-success")} />
-        <Text class="text-(length:--z-10) text-muted-foreground">
-          {vcsLoading()
-            ? "正在读取版本库…"
-            : !vcsScopeReady()
-              ? vcsTab() === "worktree"
-                ? "未选择文件夹 · 在左侧选择文件夹查看变更，或点「查看全部变更」"
-                : "未选择文件夹 · 在左侧选择文件夹查看提交历史"
-              : vcsTab() === "worktree"
-                ? "工作区状态：git status / svn status"
-                : `历史记录：最近 ${vcsHistoryLimit()} 次提交（git log / svn log）`}
-        </Text>
+        <IconBadge
+          testID="status-mode"
+          glyph={GLYPH.vcs}
+          label={
+            vcsLoading()
+              ? "正在读取版本库…"
+              : !vcsScopeReady()
+                ? "未选择文件夹"
+                : vcsTab() === "worktree"
+                  ? "工作区状态：git status / svn status"
+                  : `历史记录：最近 ${vcsHistoryLimit()} 次提交（git log / svn log）`
+          }
+          size={11}
+        />
         <View class="flex-1" />
         {vcsLoading() ? (
-          <View
+          <IconButton
             testID="status-cancel"
-            class="rounded-(--z-4) px-(--z-6) py-px hover:bg-accent active:bg-accent/70"
+            glyph={GLYPH.cancel}
+            label="取消读取"
+            size={11}
+            tone="primary"
+            class="size-(--z-20)"
             onPress={() => cancelVcs()}
-          >
-            <Text class="text-(length:--z-10) text-primary">取消</Text>
-          </View>
+          />
         ) : !vcsScopeReady() ? (
-          <Text class="text-(length:--z-10) text-muted-foreground">
-            默认不扫描全部文件夹
-          </Text>
+          <IconBadge glyph={GLYPH.help} label="默认不扫描全部文件夹" size={11} />
         ) : (
-          <Text
-            tooltip="单击文件查看 diff，双击用默认程序打开；↑↓ 切换选中文件，Enter 打开；右键查看更多操作。"
-            class="text-(length:--z-10) text-muted-foreground"
-          >
-            单击查看 diff · 双击打开 · ↑↓ 选择 · Enter 打开 · 右键更多
-          </Text>
+          <IconBadge
+            testID="status-help"
+            glyph={GLYPH.help}
+            label="操作说明"
+            tooltip={"单击文件查看 diff，双击用默认程序打开；↑↓ 切换选中文件，Enter 打开；右键查看更多操作。"}
+            size={11}
+          />
         )}
         <ZoomControl />
       </View>

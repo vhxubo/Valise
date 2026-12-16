@@ -4,6 +4,7 @@ import { Clipboard, Storage, computed, signal } from "nsh";
 import { Valise } from "valise-native";
 import type {
   AddOutcome,
+  AgentInfo,
   Config,
   CustomMenu,
   DirEntry,
@@ -131,6 +132,8 @@ export interface RepoPickState {
 
 export const config = signal<Config | null>(null);
 export const tools = signal<ToolStatus | null>(null);
+/** 右键「发送到 Agent」可用的桌面 Agent（Rust 侧按 WorkBuddy → WorkBuddy AI 顺序返回）。 */
+export const agents = signal<AgentInfo[]>([]);
 export const query = signal("");
 export const mode = signal<SearchMode>("vcs");
 export const groupMode = signal<GroupMode>("root");
@@ -1212,6 +1215,12 @@ function applyDefaultView(value: string | undefined) {
 export async function boot() {
   try {
     await loadUiPrefs();
+    // 先探测 Agent 再读配置：配置渲染完成（测试就绪信号）时右键子菜单已经就绪。
+    try {
+      agents.set(await Valise.listAgents());
+    } catch {
+      agents.set([]);
+    }
     const cfg = await Valise.loadConfig();
     applyConfig(cfg);
     const startMode = normalizeDefaultMode(cfg.settings.defaultMode);
@@ -2518,6 +2527,21 @@ export async function zipDir(path: string) {
     finished = true;
     clearInterval(timer);
     zipProgress.set(null);
+  }
+}
+
+/**
+ * 把选中的文件 / 文件夹加入桌面 Agent 的新任务输入框（不自动发送），
+ * 等用户在 Agent 里输入指示词。
+ */
+export async function sendToAgent(agentId: string, paths: string[]) {
+  const agent = agents().find((a) => a.id === agentId);
+  const name = agent?.name || agentId;
+  try {
+    const r = await Valise.sendToAgent(agentId, paths);
+    toast(r.message);
+  } catch (e) {
+    alert(`加入 ${name} 失败`, errText(e));
   }
 }
 

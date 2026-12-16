@@ -47,7 +47,10 @@ test("分组支持折叠与展开", async () => {
 
   // 顶部「全部折叠」一键收起全部分组，按钮随之变为「全部展开」。
   await app.press("id:groups-toggle-all");
-  await app.waitUntil(() => app.texts().includes("全部展开"), { timeout: 8000 });
+  await app.waitUntil(
+    () => app.accessibility("id:groups-toggle-all")?.label === "全部展开",
+    { timeout: 8000 },
+  );
   expect(app.texts().some((t) => t.includes("valise-native"))).toBe(false);
   await app.press("id:groups-toggle-all");
   await app.waitUntil(() => app.texts().some((t) => t.includes("valise-native")), {
@@ -85,7 +88,7 @@ test("分组头部只留生效开关：整组选中改走 Ctrl + 点击组名", 
   await app.press("id:group-toggle-default");
   await app.keyboard.up("ctrl");
   await app.waitUntil(() => app.shows("id:folder-clear-selection"), { timeout: 8000 });
-  expect(app.texts().join("\n")).toMatch(/范围：选中 \d+ 个文件夹/);
+  expect(app.accessibility("id:scope-label")?.label).toMatch(/范围：选中 \d+ 个文件夹/);
 
   // 普通点击仍是折叠 / 展开，不改选中范围。
   await app.press("id:group-toggle-default");

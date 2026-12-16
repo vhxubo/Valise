@@ -3,6 +3,7 @@
 import { Text, View } from "nsh";
 
 import { resetZoom, stepZoom, zoomLabel } from "../store";
+import { tip } from "../tip";
 
 export function ZoomControl() {
   return (
@@ -14,7 +15,7 @@ export function ZoomControl() {
         testID="zoom-out"
         role="button"
         accessibilityLabel="缩小"
-        tooltip="缩小 (Ctrl+-)"
+        tooltip={tip("缩小 (Ctrl+-)")}
         class="size-(--z-16) items-center justify-center rounded-(--z-4) hover:bg-accent active:bg-accent/70"
         onPress={() => stepZoom(-1)}
       >
@@ -24,7 +25,7 @@ export function ZoomControl() {
         testID="zoom-reset"
         role="button"
         accessibilityLabel="恢复缩放"
-        tooltip="恢复 100% (Ctrl+0)"
+        tooltip={tip("恢复 100% (Ctrl+0)")}
         class="min-w-(--z-32) items-center justify-center rounded-(--z-4) px-(--z-4) hover:bg-accent active:bg-accent/70"
         onPress={() => resetZoom()}
       >
@@ -34,7 +35,7 @@ export function ZoomControl() {
         testID="zoom-in"
         role="button"
         accessibilityLabel="放大"
-        tooltip="放大 (Ctrl+=)"
+        tooltip={tip("放大 (Ctrl+=)")}
         class="size-(--z-16) items-center justify-center rounded-(--z-4) hover:bg-accent active:bg-accent/70"
         onPress={() => stepZoom(1)}
       >

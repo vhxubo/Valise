@@ -21,6 +21,8 @@ import {
 } from "../terminal";
 import { zoom } from "../store";
 import { cls } from "../ui";
+import { GLYPH, IconButton } from "./IconButton";
+import { tip } from "../tip";
 
 /** 与 ConPTY 网格匹配的等宽字体度量（基准 12px / 18px 行高；Consolas 字宽约 0.55em）。 */
 const FONT_PX = 12;
@@ -273,7 +275,7 @@ export function PowerShellBar() {
     if (!tab) return "";
     if (tab.error) return tab.error;
     if (!tab.ready) return "正在启动终端…";
-    if (!tab.alive) return "终端已退出，点击「重启」重新打开。";
+    if (!tab.alive) return "终端已退出。";
     return "";
   };
 
@@ -302,7 +304,7 @@ export function PowerShellBar() {
               >
                 <View
                   testID={`terminal-tab-${t().id}`}
-                  tooltip={t().shell ? `${t().folderPath} · ${t().shell}` : t().folderPath}
+                  tooltip={tip(t().shell ? `${t().folderPath} · ${t().shell}` : t().folderPath)}
                   class="flex-row items-center gap-(--z-4) py-(--z-4) pl-(--z-8) pr-(--z-4)"
                   onPress={() => switchPsTab(t().id)}
                 >
@@ -327,7 +329,7 @@ export function PowerShellBar() {
                   testID={`terminal-tab-close-${t().id}`}
                   role="button"
                   accessibilityLabel={`关闭 ${t().title}`}
-                  tooltip="关闭标签并结束终端"
+                  tooltip={tip("关闭标签并结束终端")}
                   class="mr-(--z-4) size-(--z-16) items-center justify-center rounded-(--z-4) hover:bg-accent active:bg-accent/70"
                   onPress={() => closePsTab(t().id)}
                 >
@@ -337,29 +339,26 @@ export function PowerShellBar() {
             )}
           </Each>
         </View>
-        <View
+        <IconButton
           testID="ps-restart"
-          role="button"
-          accessibilityLabel="重启当前终端"
-          tooltip="按当前设置重启当前标签的终端进程"
-          class="shrink-0 rounded-(--z-4) px-(--z-6) py-(--z-2) hover:bg-accent active:bg-accent/70"
+          glyph={GLYPH.restart}
+          label="重启当前终端"
+          size={12}
+          class="size-(--z-20) shrink-0 rounded-(--z-4)"
           onPress={() => {
             const t = active();
             if (t) restartPsTab(t.id);
           }}
-        >
-          <Text class="text-(length:--z-10) text-muted-foreground">重启</Text>
-        </View>
-        <View
+        />
+        <IconButton
           testID="ps-collapse"
-          role="button"
-          accessibilityLabel="收起终端面板"
-          tooltip="收起面板（标签保留，可从文件夹再次打开）"
-          class="shrink-0 rounded-(--z-4) px-(--z-6) py-(--z-2) hover:bg-accent active:bg-accent/70"
+          glyph={GLYPH.collapsePanel}
+          label="收起终端面板"
+          tooltip={"收起面板（标签保留，可从文件夹再次打开）"}
+          size={12}
+          class="size-(--z-20) shrink-0 rounded-(--z-4)"
           onPress={() => togglePsPanel(false)}
-        >
-          <Text class="text-(length:--z-10) text-muted-foreground">收起</Text>
-        </View>
+        />
       </View>
 
       {/* 真实终端屏幕：聚焦隐藏输入层，文本走 onKeyPress / 粘贴，特殊键走 keymap */}
