@@ -14,6 +14,9 @@ pub struct FolderEntry {
     pub id: String,
     /// 展示名，可重命名，默认取文件夹名。
     pub name: String,
+    /// 侧栏展示用的别名（可为空）。空时侧栏回退到 `name`，其它界面始终用 `name`。
+    #[serde(default)]
+    pub alias: String,
     /// 规范化后的绝对路径。
     pub path: String,
     /// 绑定时间（Unix 秒）。
@@ -121,6 +124,12 @@ pub struct Settings {
     pub default_mode: String,
     /// 结果列表默认展示方式：`flat`（平铺）/ `tree`（树状）。
     pub default_view: String,
+    /// 内置终端使用的 shell：`auto` = 按 PowerShell 7 → PowerShell → cmd 顺序自动探测；
+    /// `pwsh7` / `powershell` / `cmd` = 强制指定；`custom` = 用 `terminal_shell_path`。
+    /// 指定的 shell 找不到时按上面的顺序回退，不会让终端打不开。
+    pub terminal_shell: String,
+    /// `terminal_shell = "custom"` 时的可执行文件完整路径（留空则回退自动探测）。
+    pub terminal_shell_path: String,
 }
 
 fn strings(items: &[&str]) -> Vec<String> {
@@ -162,6 +171,8 @@ impl Default for Settings {
             follow_symlinks: false,
             default_mode: "vcs".into(),
             default_view: "flat".into(),
+            terminal_shell: "auto".into(),
+            terminal_shell_path: String::new(),
         }
     }
 }
@@ -294,6 +305,21 @@ pub struct ToolInfo {
     pub hint: String,
 }
 
+/// 内置终端 shell 的探测 / 选择结果（设置面板展示用）。
+#[derive(Debug, Clone, JsObject)]
+pub struct ShellInfo {
+    /// 展示名：`PowerShell 7` / `Windows PowerShell` / `命令提示符` / 自定义程序名。
+    pub name: String,
+    /// 可执行文件绝对路径，未找到为空。
+    pub path: String,
+    /// 版本文本（PowerShell 7 为 `7.6.11` 这样），未知为空。
+    pub version: String,
+    /// 是否可用。
+    pub available: bool,
+    /// 补充说明（来源 / 未找到原因 / 回退说明）。
+    pub note: String,
+}
+
 /// 工具链与环境状态。
 #[derive(Debug, Clone, JsObject)]
 pub struct ToolStatus {
@@ -303,6 +329,10 @@ pub struct ToolStatus {
     pub rg: ToolInfo,
     /// winc 的检测结果。
     pub winc: ToolInfo,
+    /// 本地探测到的最新版 PowerShell 7（与当前配置无关，仅用于展示）。
+    pub pwsh7: ShellInfo,
+    /// 按当前配置最终选用的内置终端 shell。
+    pub shell: ShellInfo,
     /// 配置文件绝对路径。
     pub config_path: String,
     /// 配置文件所在目录。
@@ -462,6 +492,10 @@ pub struct VcsChange {
     pub status: String,
     /// 状态中文说明（修改 / 新增 / 删除 / 重命名 / 未跟踪 / 冲突 …）。
     pub status_text: String,
+    /// git 暂存区状态位（porcelain `XY` 的 X，`?` / 空格原样保留；svn 为空串）。
+    pub index_status: String,
+    /// git 工作区状态位（porcelain `XY` 的 Y，`?` / 空格原样保留；svn 为空串）。
+    pub worktree_status: String,
     /// 所属分组 id。
     pub group_id: String,
     /// 所属分组名。
@@ -527,6 +561,23 @@ pub struct VcsHistoryResult {
     pub truncated: bool,
 }
 
+/// 目录预览里的一个条目。
+#[derive(Debug, Clone, JsObject)]
+pub struct DirEntry {
+    /// 文件名 / 目录名。
+    pub name: String,
+    /// 绝对路径。
+    pub path: String,
+    /// 是否为目录。
+    pub is_dir: bool,
+    /// 字节数（目录为 0）。
+    pub size: u64,
+    /// 修改时间（Unix 秒）。
+    pub modified: u64,
+    /// 小写后缀（不带点；目录为空串）。
+    pub ext: String,
+}
+
 /// 单个文件的预览结果（单击搜索结果后右侧展示）。
 #[derive(Debug, Clone, JsObject)]
 pub struct FilePreview {
@@ -555,6 +606,8 @@ pub struct FilePreview {
     pub data_url: String,
     /// 补充说明（空文件 / 二进制 / 截断 / 读取失败原因）。
     pub message: String,
+    /// 目录预览的条目列表（仅 `kind = "directory"` 时有值，最多 500 项：目录优先、按名称不区分大小写排序）。
+    pub entries: Vec<DirEntry>,
 }
 
 /// 单个文件的 diff 结果。
@@ -572,4 +625,87 @@ pub struct VcsDiffResult {
     pub message: String,
     /// 实际执行的命令行。
     pub command: String,
+}
+
+/// 打开终端会话的结果：会话 id 与实际初始工作目录、初始网格尺寸。
+#[derive(Debug, Clone, JsObject)]
+pub struct TerminalOpen {
+    /// 会话 id（后续写入 / 读取 / 调整尺寸 / 关闭都带上它）。
+    pub id: String,
+    /// 实际使用的工作目录（传入路径不存在时会回退）。
+    pub cwd: String,
+    /// 初始列数。
+    pub cols: u32,
+    /// 初始行数。
+    pub rows: u32,
+    /// 实际启动的 shell 展示名（如 `PowerShell 7`）。
+    pub shell_name: String,
+}
+
+/// 终端屏幕上一段同一样式的文本。
+#[derive(Debug, Clone, JsObject)]
+pub struct TerminalRun {
+    /// 文本内容。
+    pub text: String,
+    /// 前景色（CSS 十六进制颜色）。
+    pub fg: String,
+    /// 背景色（CSS 十六进制颜色）。
+    pub bg: String,
+    /// 是否加粗。
+    pub bold: bool,
+    /// 是否斜体。
+    pub italic: bool,
+    /// 是否带下划线。
+    pub underline: bool,
+}
+
+/// 终端屏幕的一行：按样式切成若干片段。
+#[derive(Debug, Clone, JsObject)]
+pub struct TerminalLine {
+    /// 该行的样式片段（空行没有片段）。
+    pub runs: Vec<TerminalRun>,
+}
+
+/// 一次目录压缩的实时进度（UI 轮询读取）。
+#[derive(Debug, Clone, JsObject)]
+pub struct ZipProgress {
+    /// 本次任务的标识；与当前任务不符时 UI 应忽略。
+    pub job_id: String,
+    /// 阶段：`scan`（扫描中）/ `zip`（压缩中）/ `done`（成功）/ `error`（失败）。
+    pub phase: String,
+    /// 已写入的文件数。
+    pub done: u32,
+    /// 文件总数（扫描完成前为 0）。
+    pub total: u32,
+    /// 当前正在写入的文件名（相对目录）。
+    pub current: String,
+    /// 结束时的提示（进行中为空）。
+    pub message: String,
+    /// 是否成功结束（进行中为 false）。
+    pub ok: bool,
+}
+
+/// 一次轮询读到的终端屏幕快照。
+#[derive(Debug, Clone, JsObject)]
+pub struct TerminalSnapshot {
+    /// 屏幕版本号；`since` 与之相同时 `lines` 为空。
+    pub version: u64,
+    /// 列数。
+    pub cols: u32,
+    /// 行数。
+    pub rows: u32,
+    /// 光标所在列（从 0 开始，按终端单元格计：宽字符占两格）。
+    pub cursor_x: u32,
+    /// 光标所在行（从 0 开始）。
+    pub cursor_y: u32,
+    /// 光标在其所在行的显示字符下标（从 0 开始；宽字符只算一个字符，
+    /// 光标落在宽字符续格时归到它的首字符）。TSX 据此把光标画进文本流，
+    /// 不再用「列号 × 固定字宽」绝对定位，避免中文光标前出现空白。
+    pub cursor_char: u32,
+    /// 光标是否显示。
+    pub cursor_visible: bool,
+    /// 整屏各行（仅在版本变化时返回）。
+    pub lines: Vec<TerminalLine>,
+    /// 终端进程是否仍在运行。
+    pub alive: bool,
 }

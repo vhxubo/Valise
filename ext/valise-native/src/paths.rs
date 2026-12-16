@@ -158,6 +158,52 @@ fn escape_glob(s: &str) -> String {
     out
 }
 
+/// 校验「重命名」输入的新文件名：非空、不含路径分隔符与 Windows 非法字符。
+pub fn validate_new_name(raw: &str) -> Result<String, String> {
+    let name = raw.trim();
+    if name.is_empty() {
+        return Err("名称不能为空。".into());
+    }
+    if name == "." || name == ".." {
+        return Err("名称不能是 . 或 ..。".into());
+    }
+    if let Some(ch) = name
+        .chars()
+        .find(|c| matches!(c, '\\' | '/' | ':' | '*' | '?' | '"' | '<' | '>' | '|'))
+    {
+        return Err(format!("名称不能包含字符 {ch}（不允许 \\ / : * ? \" < > |）。"));
+    }
+    if name.chars().any(|c| c.is_control()) {
+        return Err("名称不能包含控制字符。".into());
+    }
+    Ok(name.to_string())
+}
+
+/// 同目录重命名；同名视为无变化，目标已存在时拒绝。返回新的绝对路径。
+pub fn rename_path(path: &str, new_name: &str) -> Result<String, String> {
+    let name = validate_new_name(new_name)?;
+    let p = Path::new(path);
+    if !p.exists() {
+        return Err(format!("路径不存在：{path}"));
+    }
+    let old_name = p
+        .file_name()
+        .map(|n| n.to_string_lossy().to_string())
+        .ok_or_else(|| "无法获取当前文件名。".to_string())?;
+    if old_name.eq_ignore_ascii_case(&name) || old_name == name {
+        return Ok(path.to_string());
+    }
+    let parent = p
+        .parent()
+        .ok_or_else(|| "无法获取所在目录。".to_string())?;
+    let target = parent.join(&name);
+    if target.exists() {
+        return Err(format!("目标已存在：{name}"));
+    }
+    std::fs::rename(p, &target).map_err(|e| format!("重命名失败：{e}"))?;
+    Ok(target.to_string_lossy().to_string())
+}
+
 /// 生成一个短 id（时间戳 + 进程内计数），足够在配置里唯一。
 pub fn new_id(prefix: &str) -> String {
     use std::sync::atomic::{AtomicU64, Ordering};
@@ -219,6 +265,41 @@ mod tests {
     fn relative_dir_under_root() {
         let r = relative_dir("C://work//api//src//main.rs", "C://work//api");
         assert_eq!(r, "src");
+    }
+
+    #[test]
+    fn validate_new_name_rejects_illegal_chars_and_empty() {
+        for bad in ["", "   ", "a/b", "a\\b", "a:b", "a*b", "a?b", "a\"b", "a<b", "a>b", "a|b", ".", ".."] {
+            assert!(validate_new_name(bad).is_err(), "should reject {bad:?}");
+        }
+        assert_eq!(validate_new_name("  report.txt  ").unwrap(), "report.txt");
+        assert_eq!(validate_new_name("中文 名称.md").unwrap(), "中文 名称.md");
+    }
+
+    #[test]
+    fn rename_path_handles_same_missing_and_existing_target() {
+        let dir = std::env::temp_dir().join(format!("valise-rename-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let a = dir.join("a.txt");
+        let b = dir.join("b.txt");
+        std::fs::write(&a, b"a").unwrap();
+        std::fs::write(&b, b"b").unwrap();
+        let a_s = a.to_string_lossy().to_string();
+        // 同名视为无变化
+        assert_eq!(rename_path(&a_s, "a.txt").unwrap(), a_s);
+        // 目标已存在拒绝
+        assert!(rename_path(&a_s, "b.txt").is_err());
+        // 非法字符拒绝
+        assert!(rename_path(&a_s, "bad:name").is_err());
+        // 源不存在拒绝
+        assert!(rename_path(&dir.join("nope.txt").to_string_lossy(), "x.txt").is_err());
+        // 正常重命名
+        let renamed = rename_path(&a_s, "c.txt").unwrap();
+        assert!(renamed.ends_with("c.txt"));
+        assert!(Path::new(&renamed).exists());
+        assert!(!a.exists());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }
 

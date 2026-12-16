@@ -326,6 +326,30 @@ pub fn copy_path(path: &str) -> Result<ActionOutcome, String> {
     })
 }
 
+/// 把文件或目录移到系统回收站（Windows `SHFileOperationW` + `FOF_ALLOWUNDO`）。
+pub fn delete_to_trash(path: &str) -> Result<ActionOutcome, String> {
+    let p = Path::new(path);
+    if path.trim().is_empty() || !p.exists() {
+        return Err(format!("路径不存在：{path}"));
+    }
+    if p.file_name().is_none() {
+        return Err("不能删除根目录。".into());
+    }
+    #[cfg(windows)]
+    {
+        win_trash::recycle(path)?;
+        Ok(ActionOutcome {
+            ok: true,
+            message: format!("已移到回收站：{}", paths::name_of(path)),
+            command: format!("SHFileOperation(DELETE, FOF_ALLOWUNDO) {path}"),
+        })
+    }
+    #[cfg(not(windows))]
+    {
+        Err("删除到回收站只支持 Windows。".into())
+    }
+}
+
 /// UTF-16LE + Base64，`powershell -EncodedCommand` 需要的格式。
 pub fn base64_utf16le(s: &str) -> String {
     let mut bytes = Vec::with_capacity(s.len() * 2);
@@ -422,6 +446,64 @@ mod win_open {
     }
 }
 
+#[cfg(windows)]
+mod win_trash {
+    //! 最小的 SHFileOperationW 绑定：只用来把文件移入系统回收站（可撤销）。
+
+    use std::ffi::c_void;
+    use std::os::windows::ffi::OsStrExt;
+
+    #[repr(C)]
+    struct ShFileOpStructW {
+        hwnd: *mut c_void,
+        w_func: u32,
+        p_from: *const u16,
+        p_to: *const u16,
+        f_flags: u16,
+        f_any_operations_aborted: i32,
+        h_name_mappings: *mut c_void,
+        lpsz_progress_title: *const u16,
+    }
+
+    #[link(name = "shell32")]
+    unsafe extern "system" {
+        fn SHFileOperationW(op: *mut ShFileOpStructW) -> i32;
+    }
+
+    const FO_DELETE: u32 = 3;
+    const FOF_SILENT: u16 = 0x0004;
+    const FOF_NOCONFIRMATION: u16 = 0x0010;
+    const FOF_ALLOWUNDO: u16 = 0x0040;
+    const FOF_NOERRORUI: u16 = 0x0400;
+
+    pub fn recycle(path: &str) -> Result<(), String> {
+        // pFrom 必须以双 NUL 结尾。
+        let mut from: Vec<u16> = std::ffi::OsStr::new(path)
+            .encode_wide()
+            .chain(std::iter::once(0))
+            .collect();
+        from.push(0);
+        let mut op = ShFileOpStructW {
+            hwnd: std::ptr::null_mut(),
+            w_func: FO_DELETE,
+            p_from: from.as_ptr(),
+            p_to: std::ptr::null(),
+            f_flags: FOF_ALLOWUNDO | FOF_NOCONFIRMATION | FOF_SILENT | FOF_NOERRORUI,
+            f_any_operations_aborted: 0,
+            h_name_mappings: std::ptr::null_mut(),
+            lpsz_progress_title: std::ptr::null(),
+        };
+        let ret = unsafe { SHFileOperationW(&mut op) };
+        if ret != 0 {
+            return Err(format!("移到回收站失败（SHFileOperation 返回 {ret}）"));
+        }
+        if op.f_any_operations_aborted != 0 {
+            return Err("已取消移到回收站。".into());
+        }
+        Ok(())
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -499,6 +581,16 @@ mod tests {
 
     /// explorer 只认 `/select,"路径"` 这一种写法：多一层引号或 `\"` 转义就会
     /// 退回默认目录（这就是「打开所在目录地址不对」）。所以这里锁死格式。
+    #[test]
+    fn delete_to_trash_rejects_missing_and_empty() {
+        assert!(delete_to_trash("").is_err());
+        let missing = std::env::temp_dir()
+            .join("valise-definitely-missing-trash-target-xyz")
+            .to_string_lossy()
+            .to_string();
+        assert!(delete_to_trash(&missing).is_err());
+    }
+
     #[test]
     fn explorer_arg_selects_files_and_opens_dirs() {
         let dir = std::env::temp_dir();

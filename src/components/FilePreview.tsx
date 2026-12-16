@@ -1,13 +1,33 @@
-/** 右侧文件预览：单击搜索结果后展示文件内容（文本只读代码视图 / 图片 / 二进制等占位说明）。 */
+/**
+ * 预览相关组件：
+ * - `FileContentPane`：右栏单栏文件预览（搜索结果 / 文件夹浏览共用，不再内嵌目录列表）；
+ * - `DirBrowsePane`：左栏浏览态（当前文件夹的目录条目 + 面包屑操作）。
+ */
 
-import { Image, Text, View, signal } from "nsh";
-import { Editor } from "nsh/base";
+import { Image, Scroll, Text, View, signal } from "nsh";
+import { ContextMenu, Editor, MenuItem, TextView } from "nsh/base";
 import type { EditorRef } from "nsh/base";
-import type { FilePreview } from "valise-native";
+import type { DirEntry, FilePreview } from "valise-native";
 
 import {
+  askRename,
+  askTrashPath,
+  browseChildData,
+  browseChildEntry,
+  browseChildLoading,
+  browseDirData,
+  browseDirEntry,
+  browseDirLoading,
+  browseDirPath,
+  browseDirSelected,
+  browseUp,
   closePreview,
   copyPath,
+  imageZoom,
+  imageZoomFromWheel,
+  imageZoomLabel,
+  isMarkdownPreview,
+  markdownViewMode,
   mode,
   openPath,
   previewData,
@@ -15,11 +35,17 @@ import {
   previewTarget,
   query,
   reveal,
+  setMarkdownViewMode,
+  zipDir,
   zoom,
 } from "../store";
-import { cls, formatBytes } from "../ui";
+import { cls, fileNameOf, formatBytes, isDoubleClick } from "../ui";
 import { formatTimestamp } from "../vcs";
-import { FileIcon } from "./FileIcon";
+import { FileIcon, FolderIcon } from "./FileIcon";
+
+const DIR_MENU_ITEM =
+  "rounded-(--z-6) px-(--z-10) py-(--z-4) text-(length:--z-12) text-popover-foreground hover:bg-accent focus:bg-accent active:bg-accent/70";
+const DIR_MENU_ITEM_DANGER = `${DIR_MENU_ITEM} text-destructive`;
 
 /** 预览区顶部的小按钮（打开 / 所在目录 / 复制路径）。 */
 function ActionButton(props: {
@@ -52,9 +78,10 @@ function ActionButton(props: {
 }
 
 /** 元信息胶囊。 */
-function Pill(props: { text: string; tone?: "primary" | "muted" }) {
+function Pill(props: { text: string; tone?: "primary" | "muted"; testID?: string }) {
   return (
     <View
+      testID={props.testID}
       class={cls(
         "shrink-0 rounded-full px-(--z-6) py-px",
         props.tone === "primary" ? "bg-primary/10" : "bg-muted",
@@ -68,6 +95,52 @@ function Pill(props: { text: string; tone?: "primary" | "muted" }) {
       >
         {props.text}
       </Text>
+    </View>
+  );
+}
+
+/** Markdown 文件的「预览 / 源码」切换（仅 Markdown 文本显示）。 */
+function MarkdownModeToggle() {
+  const rendered = () => markdownViewMode() === "rendered";
+  return (
+    <View
+      testID="markdown-mode-toggle"
+      class="flex-row shrink-0 items-center rounded-(--z-4) border border-border p-px"
+    >
+      <View
+        testID="preview-mode-rendered"
+        class={cls(
+          "rounded-(--z-3) px-(--z-6) py-px active:opacity-80",
+          rendered() ? "bg-primary" : "hover:bg-accent",
+        )}
+        onPress={() => setMarkdownViewMode("rendered")}
+      >
+        <Text
+          class={cls(
+            "text-(length:--z-10)",
+            rendered() ? "font-medium text-primary-foreground" : "text-muted-foreground",
+          )}
+        >
+          预览
+        </Text>
+      </View>
+      <View
+        testID="preview-mode-source"
+        class={cls(
+          "rounded-(--z-3) px-(--z-6) py-px active:opacity-80",
+          !rendered() ? "bg-primary" : "hover:bg-accent",
+        )}
+        onPress={() => setMarkdownViewMode("source")}
+      >
+        <Text
+          class={cls(
+            "text-(length:--z-10)",
+            !rendered() ? "font-medium text-primary-foreground" : "text-muted-foreground",
+          )}
+        >
+          源码
+        </Text>
+      </View>
     </View>
   );
 }
@@ -90,7 +163,7 @@ function Placeholder(props: { glyph: string; title: string; hint: string; testID
 function kindLabel(p: FilePreview | null): string {
   switch (p?.kind) {
     case "text":
-      return "只读预览";
+      return isMarkdownPreview(p) ? "Markdown" : "只读预览";
     case "image":
       return "图片";
     case "binary":
@@ -106,20 +179,293 @@ function kindLabel(p: FilePreview | null): string {
   }
 }
 
-/**
- * 文本 / 图片预览主体。
- *
- * 编辑器与图片都随 `previewData` 变化重新挂载：加载新文件时 `previewData` 先被清空，
- * 所以这里不需要额外的重置逻辑；图片尺寸 / 加载失败按路径记录，避免上一张图的状态串到下一张。
- */
-function PreviewBody(props: {
-  imageError: () => { path: string; message: string } | null;
-  onImageLoad: (size: { width: number; height: number }) => void;
-  onImageError: (message: string) => void;
+/** 菜单里要弹对话框时先存起来，菜单真正关完再弹（否则浮层会卡住）。 */
+function useLater() {
+  const pending = signal<null | (() => void)>(null);
+  return {
+    set(fn: () => void) {
+      pending.set(fn);
+    },
+    flush() {
+      const fn = pending();
+      pending.set(null);
+      if (fn) fn();
+    },
+  };
+}
+
+/** 目录条目单击延迟：留出双击判定窗口，避免一单击就切换掉列表。 */
+const dirClick: { at: number; key: string; timer: any; pending: (() => void) | null } = {
+  at: 0,
+  key: "",
+  timer: null,
+  pending: null,
+};
+
+function cancelPendingDirClick() {
+  if (dirClick.timer) {
+    clearTimeout(dirClick.timer);
+    dirClick.timer = null;
+  }
+  dirClick.pending = null;
+}
+
+/** 浏览态目录列表里的一行：单击目录 / 文件选中并在右栏展示，双击系统打开。 */
+function DirEntryRow(props: {
+  entry: () => DirEntry;
+  testID: string;
+  selected?: () => boolean;
+  onSelect: (entry: DirEntry) => void;
 }) {
-  const p = previewData;
+  const e = props.entry;
+  const later = useLater();
+  const row = (
+    <View
+      testID={props.testID}
+      tooltip={e().path}
+      class={cls(
+        "h-(--z-28) flex-row items-center gap-(--z-6) rounded-(--z-4) px-(--z-6)",
+        props.selected?.()
+          ? "bg-primary/10"
+          : "hover:bg-accent/60 active:bg-accent/80",
+      )}
+      style={{ minWidth: 0 }}
+      onPress={(ev) => {
+        const entry = e();
+        if (isDoubleClick(dirClick, entry.path, ev.clickCount)) {
+          cancelPendingDirClick();
+          openPath(entry.path);
+          return;
+        }
+        cancelPendingDirClick();
+        const dirSnapshot = browseDirData();
+        dirClick.pending = () => {
+          // 延迟期间目录已切换 / 预览目标已变化：丢弃这次单击。
+          if (browseDirData() !== dirSnapshot) return;
+          props.onSelect(entry);
+        };
+        dirClick.timer = setTimeout(() => {
+          dirClick.timer = null;
+          const act = dirClick.pending;
+          dirClick.pending = null;
+          act?.();
+        }, 280);
+      }}
+    >
+      <View class="size-(--z-20) shrink-0 items-center justify-center rounded-(--z-4) border border-border bg-muted/60">
+        {e().isDir ? (
+          <FolderIcon kind="dir" expanded={() => true} size={13} />
+        ) : (
+          <FileIcon name={() => e().name} size={14} />
+        )}
+      </View>
+      <Text class="flex-1 text-(length:--z-12) text-foreground truncate">{e().name}</Text>
+      {e().isDir ? (
+        <Text class="shrink-0 text-(length:--z-10) text-muted-foreground">文件夹</Text>
+      ) : e().size > 0 ? (
+        <Text class="shrink-0 text-(length:--z-10) text-muted-foreground">
+          {formatBytes(e().size)}
+        </Text>
+      ) : null}
+    </View>
+  );
+  return (
+    <ContextMenu
+      popupClass="min-w-(--z-208) rounded-(--z-8) border border-border bg-popover p-(--z-4) shadow-xl"
+      onClose={later.flush}
+      trigger={row}
+    >
+      <MenuItem class={DIR_MENU_ITEM} onSelect={() => later.set(() => askRename(e().path, e().name))}>
+        <Text class="text-(length:--z-12)">重命名…</Text>
+      </MenuItem>
+      <MenuItem
+        class={DIR_MENU_ITEM_DANGER}
+        onSelect={() => later.set(() => askTrashPath(e().path, e().name))}
+      >
+        <Text class="text-(length:--z-12)">删除到回收站…</Text>
+      </MenuItem>
+      {e().isDir ? (
+        <MenuItem class={DIR_MENU_ITEM} onSelect={() => void zipDir(e().path)}>
+          <Text class="text-(length:--z-12)">压缩到 zip</Text>
+        </MenuItem>
+      ) : null}
+    </ContextMenu>
+  );
+}
+
+/**
+ * 左栏浏览态：当前文件夹的目录条目。
+ * 顶部是当前目录路径与操作（上级 / 打开 / 所在目录 / 复制路径），
+ * 条目单击：选中该行，目录在右栏展示下级、文件在右栏单栏预览；双击系统打开。
+ */
+export function DirBrowsePane() {
+  const d = browseDirData;
+  const path = browseDirPath;
+  return (
+    <View testID="browse-pane" class="flex-1" style={{ flex: 1, minHeight: 0, minWidth: 0 }}>
+      <View
+        class="gap-(--z-4) border-b border-border bg-card px-(--z-8) py-(--z-6)"
+        style={{ minWidth: 0 }}
+      >
+        <View class="flex-row items-center gap-(--z-4)" style={{ minWidth: 0 }}>
+          <FolderIcon kind="dir" expanded={() => true} size={14} />
+          <View class="flex-1" style={{ minWidth: 0 }}>
+            <Text testID="browse-name" class="text-(length:--z-12) font-semibold text-foreground truncate">
+              {d()?.name || fileNameOf(path())}
+            </Text>
+          </View>
+          <ActionButton testID="dir-up" label="上级" onPress={() => void browseUp()} />
+          <ActionButton
+            testID="browse-open"
+            label="打开"
+            primary
+            onPress={() => {
+              const p = path();
+              if (p) openPath(p);
+            }}
+          />
+          <ActionButton
+            testID="browse-reveal"
+            label="所在目录"
+            onPress={() => {
+              const p = path();
+              if (p) reveal(p);
+            }}
+          />
+          <ActionButton
+            testID="browse-copy"
+            label="复制路径"
+            onPress={() => {
+              const p = path();
+              if (p) copyPath(p);
+            }}
+          />
+        </View>
+        <Text
+          testID="browse-path"
+          tooltip={path()}
+          class="text-(length:--z-10) text-muted-foreground truncate"
+        >
+          {path()}
+        </Text>
+        <View class="flex-row items-center gap-(--z-4)" style={{ minWidth: 0 }}>
+          <Pill text={`文件夹 · ${d()?.entries?.length ?? 0} 项`} tone="muted" />
+          <Text class="flex-1 text-(length:--z-10) text-muted-foreground truncate">
+            {d()?.modified ? formatTimestamp(d()!.modified) : ""}
+          </Text>
+        </View>
+      </View>
+
+      {browseDirLoading() && !d() ? (
+        <Placeholder testID="browse-loading" glyph="…" title="正在读取目录…" hint="" />
+      ) : !d() || d()!.kind !== "directory" ? (
+        <Placeholder
+          testID="browse-missing"
+          glyph="!"
+          title="无法读取文件夹"
+          hint={d()?.message || "目录不存在或已被移动。"}
+        />
+      ) : (d()!.entries?.length ?? 0) === 0 ? (
+        <Placeholder
+          testID="browse-empty"
+          glyph="∅"
+          title="空文件夹"
+          hint="这个目录里没有文件或子目录。"
+        />
+      ) : (
+        <Scroll class="flex-1 px-(--z-6) py-(--z-4)">
+          <View class="gap-(--z-2)">
+            <Each of={d()!.entries ?? []}>
+              {(entry) => (
+                <DirEntryRow
+                  entry={entry}
+                  testID={`dir-entry-${entry().name}`}
+                  selected={() => browseDirSelected() === entry().path}
+                  onSelect={(e) => void browseDirEntry(e)}
+                />
+              )}
+            </Each>
+          </View>
+        </Scroll>
+      )}
+    </View>
+  );
+}
+
+/**
+ * 浏览态右栏（未选中文件时）：展示左侧选中子目录的下级内容。
+ * 单击目录：这一级搬到左栏、右栏继续展示它的下级（阶梯式下钻）；单击文件切为文件预览。
+ */
+export function ChildDirPane() {
+  const c = browseChildData;
+  return (
+    <View testID="browse-right-pane" class="flex-1 bg-card" style={{ flex: 1, minHeight: 0, minWidth: 0 }}>
+      {browseChildLoading() && !c() ? (
+        <Placeholder testID="child-loading" glyph="…" title="正在读取子目录…" hint="" />
+      ) : !c() ? (
+        <Placeholder
+          testID="child-empty"
+          glyph="›"
+          title="选择子文件夹"
+          hint="在左侧单击文件夹查看它的下级内容；单击文件在这里预览。"
+        />
+      ) : c()!.kind !== "directory" ? (
+        <Placeholder
+          testID="child-missing"
+          glyph="!"
+          title="无法读取文件夹"
+          hint={c()!.message || "子目录无法读取。"}
+        />
+      ) : (c()!.entries?.length ?? 0) === 0 ? (
+        <Placeholder
+          testID="child-empty"
+          glyph="∅"
+          title="空文件夹"
+          hint="这个目录里没有文件或子目录。"
+        />
+      ) : (
+        <>
+          <View class="border-b border-border px-(--z-8) py-(--z-2)">
+            <Text class="text-(length:--z-10) text-muted-foreground">
+              {c()!.name} · {c()!.entries?.length ?? 0} 项
+            </Text>
+          </View>
+          <Scroll class="flex-1 px-(--z-6) py-(--z-4)">
+            <View class="gap-(--z-2)">
+              <Each of={c()!.entries ?? []}>
+                {(entry) => (
+                  <DirEntryRow
+                    entry={entry}
+                    testID={`child-entry-${entry().name}`}
+                    onSelect={(e) => void browseChildEntry(e)}
+                  />
+                )}
+              </Each>
+            </View>
+          </Scroll>
+        </>
+      )}
+    </View>
+  );
+}
+
+/**
+ * 右栏单栏文件预览：文件头（名称 / 路径 / 元信息 / 操作按钮）+ 内容。
+ * 搜索结果单击与文件夹浏览单击文件共用同一个右栏容器，宽度继续用 `previewWidth`。
+ */
+export function FileContentPane() {
   const t = previewTarget;
+  const p = previewData;
+  // 图片的尺寸与加载失败按路径记录：换到下一张图时旧状态自动失效。
+  const imageSize = signal<{ path: string; width: number; height: number } | null>(null);
+  const imageError = signal<{ path: string; message: string } | null>(null);
   let editorRef: EditorRef | null = null;
+
+  const dimsText = () => {
+    const s = imageSize();
+    if (!s || s.path !== (p()?.path ?? "")) return "";
+    return `${s.width} × ${s.height}`;
+  };
 
   /** 文本搜索命中的行高亮（行号从 1 开始，编辑器从 0 开始）。 */
   const lineDecorations = () => {
@@ -138,109 +484,139 @@ function PreviewBody(props: {
   /** 文本搜索词在预览里同步高亮（只读编辑器内置的查找高亮）。 */
   const searchQuery = () => (mode() === "text" ? query().trim() : "");
 
-  return (
-    <View class="flex-1" style={{ flex: 1, minHeight: 0, minWidth: 0 }}>
-      {previewLoading() && !p() ? (
-        <Placeholder testID="preview-loading" glyph="…" title="正在读取文件预览…" hint="" />
-      ) : !p() ? null : p()!.kind === "text" ? (
-        <View class="flex-1" style={{ flex: 1, minHeight: 0, minWidth: 0 }}>
-          <Editor
-            testID="preview-content"
-            class="flex-1"
-            style={{ flex: 1, minHeight: 0, minWidth: 0 }}
-            ref={(r) => {
-              editorRef = r;
-              const data = p();
-              const line = t()?.line ?? 0;
-              if (!data) return;
-              // 等编辑器完成本次布局后再定位：文本命中行滚动到视野中部，普通文件回到顶部。
-              setTimeout(() => {
-                if (line > 1) r.goToLine(Math.min(line - 1, Math.max(0, data.lines - 1)));
-                else r.setScrollOffset({ x: 0, y: 0 });
-              }, 0);
-            }}
-            value={p()!.text}
-            language={p()!.language || null}
-            readOnly
-            lineNumbers
-            softWrap={false}
-            folding={false}
-            activeLine={false}
-            indentGuides={false}
-            scrollBeyondLastLine={false}
-            fontSize={12 * zoom()}
-            lineHeight={19 * zoom()}
-            decorations={lineDecorations()}
-            search={searchQuery() ? { query: searchQuery() } : null}
-            classes={{ gutter: "bg-muted/30" }}
-          />
-          {p()!.truncated ? (
+  const body = () => {
+    if (previewLoading() && !p()) {
+      return <Placeholder testID="preview-loading" glyph="…" title="正在读取文件预览…" hint="" />;
+    }
+    if (!p()) return null;
+    const data = p()!;
+    if (data.kind === "directory") {
+      return (
+        <Placeholder
+          testID="preview-directory"
+          glyph="▸"
+          title="文件夹"
+          hint={`文件夹 · ${data.entries?.length ?? 0} 项。在左侧单击该文件夹条目可进入浏览。`}
+        />
+      );
+    }
+    if (data.kind === "text") {
+      // Markdown 文本默认渲染排版；切到「源码」仍走只读编辑器（保留行号 / 命中行 / 查找高亮）。
+      const renderMarkdown = isMarkdownPreview(data) && markdownViewMode() === "rendered";
+      return (
+        <View testID="preview-file-body" class="flex-1" style={{ flex: 1, minHeight: 0, minWidth: 0 }}>
+          {renderMarkdown ? (
+            <Scroll
+              testID="preview-markdown"
+              class="flex-1 bg-card"
+              style={{ flex: 1, minHeight: 0, minWidth: 0 }}
+            >
+              <View class="px-(--z-12) py-(--z-8)">
+                <TextView
+                  testID="preview-markdown-view"
+                  markdown={data.text}
+                  selectable
+                  styles={{ root: { fontSize: 13 * zoom() } }}
+                />
+              </View>
+            </Scroll>
+          ) : (
+            <Editor
+              testID="preview-content"
+              class="flex-1"
+              style={{ flex: 1, minHeight: 0, minWidth: 0 }}
+              ref={(r) => {
+                editorRef = r;
+                const line = t()?.line ?? 0;
+                // 等编辑器完成本次布局后再定位：文本命中行滚动到视野中部，普通文件回到顶部。
+                setTimeout(() => {
+                  if (line > 1) r.goToLine(Math.min(line - 1, Math.max(0, data.lines - 1)));
+                  else r.setScrollOffset({ x: 0, y: 0 });
+                }, 0);
+              }}
+              value={data.text}
+              language={data.language || null}
+              readOnly
+              lineNumbers
+              softWrap={false}
+              folding={false}
+              activeLine={false}
+              indentGuides={false}
+              scrollBeyondLastLine={false}
+              fontSize={12 * zoom()}
+              lineHeight={19 * zoom()}
+              decorations={lineDecorations()}
+              search={searchQuery() ? { query: searchQuery() } : null}
+              classes={{ gutter: "bg-muted/30" }}
+            />
+          )}
+          {data.truncated ? (
             <View class="border-t border-warning/30 bg-warning/10 px-(--z-12) py-(--z-4)">
               <Text testID="preview-truncated" class="text-(length:--z-10) text-warning">
-                {p()!.message || "内容较长，仅显示开头部分"}
+                {data.message || "内容较长，仅显示开头部分"}
               </Text>
             </View>
           ) : null}
         </View>
-      ) : p()!.kind === "image" ? (
-        p()!.dataUrl && props.imageError()?.path !== p()!.path ? (
-          <View class="flex-1 bg-muted/20 p-(--z-8)" style={{ minHeight: 0, minWidth: 0 }}>
-            <Image
-              testID="preview-image"
-              src={p()!.dataUrl}
-              onLoad={(e) => props.onImageLoad(e.size)}
-              onError={(e) => props.onImageError(e.message || "图片加载失败")}
-              style={{ flex: 1, alignSelf: "stretch", objectFit: "contain" }}
-            />
-          </View>
-        ) : (
-          <Placeholder
-            testID="preview-image-fallback"
-            glyph="▧"
-            title="无法预览图片"
-            hint={props.imageError()?.message || p()!.message || "图片无法加载，可打开文件查看"}
+      );
+    }
+    if (data.kind === "image") {
+      return data.dataUrl && imageError()?.path !== data.path ? (
+        <View
+          testID="preview-file-body"
+          class="flex-1 overflow-hidden items-center justify-center bg-muted/20 p-(--z-8)"
+          style={{ minHeight: 0, minWidth: 0 }}
+          onWheel={(e) => {
+            if (!e.modifiers.control) return;
+            imageZoomFromWheel(e.delta.y, e.deltaMode);
+          }}
+        >
+          <Image
+            testID="preview-image"
+            src={data.dataUrl}
+            onLoad={(e) =>
+              imageSize.set({ path: data.path, width: e.size.width, height: e.size.height })
+            }
+            onError={(e) =>
+              imageError.set({ path: data.path, message: e.message || "图片加载失败" })
+            }
+            style={{
+              width: `${imageZoom() * 100}%`,
+              height: `${imageZoom() * 100}%`,
+              objectFit: "contain",
+            }}
           />
-        )
-      ) : p()!.kind === "binary" ? (
+        </View>
+      ) : (
+        <Placeholder
+          testID="preview-image-fallback"
+          glyph="▧"
+          title="无法预览图片"
+          hint={imageError()?.message || data.message || "图片无法加载，可打开文件查看"}
+        />
+      );
+    }
+    if (data.kind === "binary") {
+      return (
         <Placeholder
           testID="preview-binary"
           glyph="01"
           title="二进制文件"
           hint="无法以文本形式预览，双击结果行或用上方「打开」查看。"
         />
-      ) : p()!.kind === "empty" ? (
-        <Placeholder testID="preview-empty" glyph="∅" title="空文件" hint="这个文件没有任何内容。" />
-      ) : p()!.kind === "directory" ? (
-        <Placeholder
-          testID="preview-directory"
-          glyph="▸"
-          title="文件夹"
-          hint="这是一个文件夹，无法预览。"
-        />
-      ) : (
-        <Placeholder
-          testID="preview-missing"
-          glyph="!"
-          title="无法预览"
-          hint={p()!.message || "文件不存在或已被移动。"}
-        />
-      )}
-    </View>
-  );
-}
-
-/** 右侧预览面板：文件头（名称 / 路径 / 元信息 / 操作按钮）+ 预览主体。 */
-export function FilePreviewPane() {
-  const t = previewTarget;
-  const p = previewData;
-  // 图片的尺寸与加载失败按路径记录：换到下一张图时旧状态自动失效。
-  const imageSize = signal<{ path: string; width: number; height: number } | null>(null);
-  const imageError = signal<{ path: string; message: string } | null>(null);
-
-  const dimsText = () => {
-    const s = imageSize();
-    if (!s || s.path !== (p()?.path ?? "")) return "";
-    return `${s.width} × ${s.height}`;
+      );
+    }
+    if (data.kind === "empty") {
+      return <Placeholder testID="preview-empty" glyph="∅" title="空文件" hint="这个文件没有任何内容。" />;
+    }
+    return (
+      <Placeholder
+        testID="preview-missing"
+        glyph="!"
+        title="无法预览"
+        hint={data.message || "文件不存在或已被移动。"}
+      />
+    );
   };
 
   return (
@@ -276,11 +652,19 @@ export function FilePreviewPane() {
 
         <View class="flex-row items-center gap-(--z-4)" style={{ minWidth: 0 }}>
           <Pill
-            text={kindLabel(p())}
+            text={
+              p()?.kind === "directory"
+                ? `文件夹 · ${p()!.entries?.length ?? 0} 项`
+                : kindLabel(p())
+            }
             tone={p()?.kind === "text" ? "primary" : "muted"}
           />
           {(t()?.line ?? 0) > 0 ? <Pill text={`第 ${t()!.line} 行`} tone="primary" /> : null}
           {p() && p()!.kind === "text" ? <Pill text={`${p()!.lines} 行`} /> : null}
+          {isMarkdownPreview(p()) ? <MarkdownModeToggle /> : null}
+          {p() && p()!.kind === "image" ? (
+            <Pill testID="preview-image-zoom" text={imageZoomLabel()} tone="primary" />
+          ) : null}
           {dimsText() ? <Pill text={dimsText()} /> : null}
           {p() && p()!.size > 0 ? <Pill text={formatBytes(p()!.size)} /> : null}
           <Text class="flex-1 text-(length:--z-10) text-muted-foreground truncate">
@@ -314,14 +698,8 @@ export function FilePreviewPane() {
         </View>
       </View>
 
-      {/* 预览主体 */}
-      <PreviewBody
-        imageError={imageError}
-        onImageLoad={(size) =>
-          imageSize.set({ path: p()?.path ?? "", width: size.width, height: size.height })
-        }
-        onImageError={(message) => imageError.set({ path: p()?.path ?? "", message })}
-      />
+      {/* 单栏内容 */}
+      {body()}
     </View>
   );
 }

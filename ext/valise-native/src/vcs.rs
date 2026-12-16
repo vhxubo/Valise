@@ -181,6 +181,8 @@ fn make_change(
         old_path: old_abs,
         status: status.to_string(),
         status_text: status_text.to_string(),
+        index_status: String::new(),
+        worktree_status: String::new(),
         group_id: root.group_id.clone(),
         group_name: root.group_name.clone(),
         root_path: root.path.clone(),
@@ -333,6 +335,10 @@ struct GitStatusEntry {
     old_path: String,
     status: String,
     status_text: String,
+    /// porcelain `XY` 的 X（暂存区状态，空格 / `?` 原样保留）。
+    index_status: String,
+    /// porcelain `XY` 的 Y（工作区状态，空格 / `?` 原样保留）。
+    worktree_status: String,
 }
 
 /// 解析 `git status --porcelain=v1 -z` 输出。
@@ -364,6 +370,8 @@ fn parse_git_status_z(out: &str) -> Vec<GitStatusEntry> {
             old_path: old,
             status,
             status_text,
+            index_status: x.to_string(),
+            worktree_status: y.to_string(),
         });
     }
     entries
@@ -444,7 +452,7 @@ fn git_status_for_root(
         let Some((new_rel, old_rel)) = scope_pair(&e.path, &e.old_path, &prefix) else {
             continue;
         };
-        changes.push(make_change(
+        let mut change = make_change(
             repo,
             root,
             &new_rel,
@@ -452,7 +460,10 @@ fn git_status_for_root(
             &e.status,
             &e.status_text,
             "",
-        ));
+        );
+        change.index_status = e.index_status.clone();
+        change.worktree_status = e.worktree_status.clone();
+        changes.push(change);
     }
     changes
 }
@@ -1216,6 +1227,205 @@ pub fn diff(
     }
 }
 
+// ---- 工作区写操作（暂存 / 取消暂存 / 丢弃 / 提交） -------------------------
+
+fn effective_kind(repo_kind: &str, repo_root: &str) -> String {
+    let k = repo_kind.trim().to_ascii_lowercase();
+    if k == "svn" || k == "git" {
+        return k;
+    }
+    if Path::new(repo_root).join(".svn").exists() {
+        "svn".into()
+    } else {
+        "git".into()
+    }
+}
+
+/// 子进程失败时的可读说明（优先 stderr，其次 stdout；过长截断）。
+fn failure_detail(out: &Output) -> String {
+    let mut text = decode_console_bytes(&out.stderr).trim().to_string();
+    if text.is_empty() {
+        text = decode_console_bytes(&out.stdout).trim().to_string();
+    }
+    if text.is_empty() {
+        return match out.status.code() {
+            Some(code) => format!("命令失败（退出码 {code}）"),
+            None => "命令失败".into(),
+        };
+    }
+    truncate_chars(&text, 800)
+}
+
+/// 写操作前的路径范围校验：必须在版本库根目录之下且不是根目录本身。
+fn ensure_repo_rel(repo_root: &str, path: &str) -> Result<String, String> {
+    let rel = rel_to_base(path, repo_root)
+        .ok_or_else(|| "路径不在版本库根目录下，已拒绝写操作。".to_string())?;
+    if rel.is_empty() {
+        return Err("目标是版本库根目录，不能作为文件操作。".into());
+    }
+    Ok(rel)
+}
+
+/// 暂存 / 添加到版本库：git `add`；svn `add`。
+pub fn stage(repo_kind: &str, repo_root: &str, path: &str) -> Result<ActionOutcome, String> {
+    let kind = effective_kind(repo_kind, repo_root);
+    ensure_repo_rel(repo_root, path)?;
+    if kind == "svn" {
+        let args = svn_args(&[s("add"), s("--"), path.to_string()]);
+        let cmd = sysproc::preview("svn", &args);
+        let out = run_cmd(Some(repo_root), "svn", &args)?;
+        if !out.status.success() {
+            return Err(format!("svn add 失败：{}", failure_detail(&out)));
+        }
+        return Ok(ActionOutcome {
+            ok: true,
+            message: format!("已添加到版本库：{}", paths::name_of(path)),
+            command: cmd,
+        });
+    }
+    let rel = ensure_repo_rel(repo_root, path)?;
+    let args = git_args(repo_root, &[s("add"), s("--"), rel]);
+    let cmd = sysproc::preview("git", &args);
+    let out = run_cmd(None, "git", &args)?;
+    if !out.status.success() {
+        return Err(format!("git add 失败：{}", failure_detail(&out)));
+    }
+    Ok(ActionOutcome {
+        ok: true,
+        message: format!("已暂存：{}", paths::name_of(path)),
+        command: cmd,
+    })
+}
+
+/// 取消暂存（仅 git）：优先 `restore --staged`，旧版 git 退回 `reset HEAD`。
+pub fn unstage(repo_kind: &str, repo_root: &str, path: &str) -> Result<ActionOutcome, String> {
+    let kind = effective_kind(repo_kind, repo_root);
+    if kind == "svn" {
+        return Err("svn 没有暂存区，无法取消暂存。".into());
+    }
+    let rel = ensure_repo_rel(repo_root, path)?;
+    let args = git_args(
+        repo_root,
+        &[s("restore"), s("--staged"), s("--"), rel.clone()],
+    );
+    let cmd = sysproc::preview("git", &args);
+    let out = run_cmd(None, "git", &args)?;
+    if out.status.success() {
+        return Ok(ActionOutcome {
+            ok: true,
+            message: format!("已取消暂存：{}", paths::name_of(path)),
+            command: cmd,
+        });
+    }
+    let fallback = git_args(repo_root, &[s("reset"), s("HEAD"), s("--"), rel]);
+    let cmd2 = sysproc::preview("git", &fallback);
+    let out2 = run_cmd(None, "git", &fallback)?;
+    if !out2.status.success() {
+        return Err(format!(
+            "git 取消暂存失败：{}",
+            failure_detail(&out2)
+        ));
+    }
+    Ok(ActionOutcome {
+        ok: true,
+        message: format!("已取消暂存：{}", paths::name_of(path)),
+        command: cmd2,
+    })
+}
+
+/// 丢弃更改 / 还原 / 从版本库删除。
+/// git：`restore --worktree -- path`（未跟踪文件不在此处理）；
+/// svn：`action == "delete"` 走 `svn delete`，否则 `svn revert`。
+pub fn discard(
+    repo_kind: &str,
+    repo_root: &str,
+    path: &str,
+    old_path: &str,
+    action: &str,
+) -> Result<ActionOutcome, String> {
+    let kind = effective_kind(repo_kind, repo_root);
+    ensure_repo_rel(repo_root, path)?;
+    if kind == "svn" {
+        let is_delete = action.trim().eq_ignore_ascii_case("delete");
+        let verb = if is_delete { "delete" } else { "revert" };
+        let args = svn_args(&[s(verb), s("--"), path.to_string()]);
+        let cmd = sysproc::preview("svn", &args);
+        let out = run_cmd(Some(repo_root), "svn", &args)?;
+        if !out.status.success() {
+            return Err(format!("svn {verb} 失败：{}", failure_detail(&out)));
+        }
+        return Ok(ActionOutcome {
+            ok: true,
+            message: if is_delete {
+                format!("已从版本库删除：{}", paths::name_of(path))
+            } else {
+                format!("已还原更改：{}", paths::name_of(path))
+            },
+            command: cmd,
+        });
+    }
+    let rel = ensure_repo_rel(repo_root, path)?;
+    let mut paths = vec![rel];
+    if !old_path.trim().is_empty() {
+        if let Some(old_rel) = rel_to_base(old_path, repo_root) {
+            if !old_rel.is_empty()
+                && !paths
+                    .iter()
+                    .any(|p| p.eq_ignore_ascii_case(&old_rel))
+            {
+                paths.push(old_rel);
+            }
+        }
+    }
+    let mut rest = vec![s("restore"), s("--worktree"), s("--")];
+    rest.extend(paths);
+    let args = git_args(repo_root, &rest);
+    let cmd = sysproc::preview("git", &args);
+    let out = run_cmd(None, "git", &args)?;
+    if !out.status.success() {
+        return Err(format!("git restore 失败：{}", failure_detail(&out)));
+    }
+    Ok(ActionOutcome {
+        ok: true,
+        message: format!("已丢弃更改：{}", paths::name_of(path)),
+        command: cmd,
+    })
+}
+
+/// 提交已暂存的更改（仅 git）。返回新提交的短 id。
+pub fn commit(repo_kind: &str, repo_root: &str, message: &str) -> Result<String, String> {
+    let kind = effective_kind(repo_kind, repo_root);
+    if kind == "svn" {
+        return Err("暂不支持 svn 提交。".into());
+    }
+    let msg = message.trim();
+    if msg.is_empty() {
+        return Err("提交说明不能为空。".into());
+    }
+    if !Path::new(repo_root).is_dir() {
+        return Err(format!("版本库目录不存在：{repo_root}"));
+    }
+    let check_args = git_args(repo_root, &[s("diff"), s("--cached"), s("--quiet"), s("--")]);
+    let check = run_cmd(None, "git", &check_args)?;
+    if check.status.success() {
+        return Err("没有已暂存的更改，请先暂存要提交的文件。".into());
+    }
+    if check.status.code() != Some(1) {
+        return Err(format!("检查暂存区失败：{}", failure_detail(&check)));
+    }
+    let args = git_args(repo_root, &[s("commit"), s("-m"), msg.to_string()]);
+    let out = run_cmd(None, "git", &args)?;
+    if !out.status.success() {
+        return Err(failure_detail(&out));
+    }
+    let rev_args = git_args(repo_root, &[s("rev-parse"), s("--short"), s("HEAD")]);
+    let short = match run_cmd(None, "git", &rev_args) {
+        Ok(o) if o.status.success() => decode_console_bytes(&o.stdout).trim().to_string(),
+        _ => String::new(),
+    };
+    Ok(if short.is_empty() { "HEAD".into() } else { short })
+}
+
 // ---- 轻量 XML 解析（svn --xml 输出） ---------------------------------------
 
 fn xml_unescape(s: &str) -> String {
@@ -1425,6 +1635,11 @@ mod tests {
         assert_eq!(entries[2].old_path, "a.txt");
         assert_eq!(entries[3].status, "?");
         assert_eq!(entries[3].status_text, "未跟踪");
+        // XY 两位原样保留，用于区分暂存 / 未暂存
+        assert_eq!((entries[0].index_status.as_str(), entries[0].worktree_status.as_str()), (" ", "M"));
+        assert_eq!((entries[1].index_status.as_str(), entries[1].worktree_status.as_str()), ("A", " "));
+        assert_eq!((entries[2].index_status.as_str(), entries[2].worktree_status.as_str()), ("R", "M"));
+        assert_eq!((entries[3].index_status.as_str(), entries[3].worktree_status.as_str()), ("?", "?"));
     }
 
     #[test]
@@ -1681,6 +1896,68 @@ mod tests {
         done();
     }
 
+    #[test]
+    fn git_write_operations_stage_unstage_discard_and_commit() {
+        let Some((dir, done)) = git_sandbox("ops") else {
+            eprintln!("跳过：本机没有可用的 git");
+            return;
+        };
+        let root = dir.to_string_lossy().to_string();
+        let roots = vec![root_of(&root)];
+
+        // 初始：a.txt 未暂存修改、e.txt 已暂存新增、c.txt 未跟踪
+        let st = worktree_status(&roots);
+        let a = dir.join("a.txt").to_string_lossy().to_string();
+        let c = dir.join("c.txt").to_string_lossy().to_string();
+        let info = st
+            .changes
+            .iter()
+            .map(|x| (x.relative_path.clone(), (x.index_status.clone(), x.worktree_status.clone())))
+            .collect::<std::collections::HashMap<_, _>>();
+        assert_eq!(info.get("a.txt"), Some(&(" ".to_string(), "M".to_string())));
+        assert_eq!(info.get("e.txt"), Some(&("A".to_string(), " ".to_string())));
+        assert_eq!(info.get("c.txt"), Some(&("?".to_string(), "?".to_string())));
+
+        // svn 无暂存区
+        assert!(unstage("svn", &root, &a).is_err());
+
+        // 暂存未跟踪文件 → 变成已暂存新增；再取消暂存 → 回到未跟踪
+        stage("git", &root, &c).unwrap();
+        let st = worktree_status(&roots);
+        let row = st.changes.iter().find(|x| x.relative_path == "c.txt").unwrap();
+        assert_eq!((row.index_status.as_str(), row.worktree_status.as_str()), ("A", " "));
+        unstage("git", &root, &c).unwrap();
+        let st = worktree_status(&roots);
+        let row = st.changes.iter().find(|x| x.relative_path == "c.txt").unwrap();
+        assert_eq!((row.index_status.as_str(), row.worktree_status.as_str()), ("?", "?"));
+
+        // 越界路径被拒绝
+        let outside = std::env::temp_dir().join("valise-outside-file.txt");
+        assert!(stage("git", &root, &outside.to_string_lossy()).is_err());
+
+        // 丢弃已跟踪文件的工作区修改 → 内容恢复
+        assert!(fs::read_to_string(&a).unwrap().contains("line3"));
+        discard("git", &root, &a, "", "revert").unwrap();
+        let restored = fs::read_to_string(&a).unwrap();
+        assert_eq!(restored, "line1\nline2\n");
+
+        // 未跟踪文件不能走丢弃
+        assert!(discard("git", &root, &c, "", "revert").is_err());
+
+        // 提交前暂存区里还有 e.txt（之前的 sandbox add）
+        let staged_check = commit("git", &root, "ops commit").unwrap();
+        assert!(!staged_check.is_empty());
+        let hist = history(&roots, 10);
+        assert_eq!(hist.commits[0].message, "ops commit");
+
+        // 没有已暂存内容时提交失败
+        let err = commit("git", &root, "nothing").unwrap_err();
+        assert!(err.contains("已暂存"), "{err}");
+        assert!(commit("svn", &root, "x").is_err());
+
+        done();
+    }
+
     fn run_tool(cwd: &Path, program: &str, args: &[&str]) -> bool {
         std::process::Command::new(program)
             .current_dir(cwd)
@@ -1812,6 +2089,32 @@ mod tests {
         assert!(d.text.contains("中文文件.txt"), "{}", d.text);
         assert!(d.text.contains("+第一行"), "{}", d.text);
         assert!(!d.text.contains('\u{FFFD}'), "历史 diff 乱码：{}", d.text);
+
+        // 写操作：svn 无暂存区；revert 还原修改；delete 标记删除后可再 revert 回来；add 未纳入版本控制的文件。
+        assert!(unstage("svn", &root_path, &a).is_err());
+        discard("svn", &root_path, &a, "", "revert").unwrap();
+        assert_eq!(fs::read_to_string(&a).unwrap(), "hello\n");
+        let b = wc.join("sub").join("b.txt").to_string_lossy().to_string();
+        discard("svn", &root_path, &b, "", "delete").unwrap();
+        let st2 = worktree_status(&roots);
+        assert!(
+            st2.changes
+                .iter()
+                .any(|c| c.relative_path == "sub\\b.txt" && c.status == "D"),
+            "{:?}",
+            st2.changes.iter().map(|c| (&c.relative_path, &c.status)).collect::<Vec<_>>()
+        );
+        discard("svn", &root_path, &b, "", "revert").unwrap();
+        assert!(Path::new(&b).exists());
+        stage("svn", &root_path, &u).unwrap();
+        let st3 = worktree_status(&roots);
+        assert!(
+            st3.changes
+                .iter()
+                .any(|c| c.relative_path == "u.txt" && c.status == "A"),
+            "{:?}",
+            st3.changes.iter().map(|c| (&c.relative_path, &c.status)).collect::<Vec<_>>()
+        );
 
         let _ = fs::remove_dir_all(&base);
     }

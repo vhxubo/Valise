@@ -9,8 +9,11 @@ import {
   filterChanges,
   filterCommits,
   formatTimestamp,
+  isGitStaged,
+  isGitUnstaged,
   parseDiffLines,
   statusSummary,
+  vcsRowMenu,
 } from "./vcs";
 
 const change = (over: Record<string, unknown> = {}) => ({
@@ -22,6 +25,8 @@ const change = (over: Record<string, unknown> = {}) => ({
   ext: "ts",
   status: "M",
   statusText: "修改",
+  indexStatus: " ",
+  worktreeStatus: "M",
   groupId: "default",
   groupName: "默认",
   rootPath: "C:\\repo",
@@ -156,6 +161,66 @@ test("状态汇总与时间格式化", () => {
   expect(formatTimestamp(ts)).toBe("2026-12-15 09:05");
 });
 
+
+test("git 暂存 / 未暂存判定与行操作入口", () => {
+  // " M"：仅工作区修改；"M "：仅暂存；"MM"：两者都有；"??"：未跟踪
+  const unstaged = change({ status: "M", indexStatus: " ", worktreeStatus: "M" });
+  const staged = change({ status: "A", indexStatus: "A", worktreeStatus: " " });
+  const both = change({ status: "M", indexStatus: "M", worktreeStatus: "M" });
+  const untracked = change({ status: "?", indexStatus: "?", worktreeStatus: "?" });
+
+  expect(isGitStaged(unstaged)).toBe(false);
+  expect(isGitUnstaged(unstaged)).toBe(true);
+  expect(isGitStaged(staged)).toBe(true);
+  expect(isGitUnstaged(staged)).toBe(false);
+  expect(isGitStaged(both)).toBe(true);
+  expect(isGitUnstaged(both)).toBe(true);
+  expect(isGitStaged(untracked)).toBe(false);
+  expect(isGitUnstaged(untracked)).toBe(true);
+
+  // 仅未暂存：暂存 + 丢弃
+  expect(vcsRowMenu(unstaged, "git").map((i) => i.label)).toEqual(["暂存", "丢弃更改…"]);
+  expect(vcsRowMenu(unstaged, "git").map((i) => i.action)).toEqual(["stage", "discard"]);
+  expect(vcsRowMenu(unstaged, "git")[1].destructive).toBe(true);
+  // 仅暂存：取消暂存
+  expect(vcsRowMenu(staged, "git").map((i) => i.action)).toEqual(["unstage"]);
+  // MM：三项都在，顺序 暂存 → 取消暂存 → 丢弃；diff 头部最多取前两个
+  const mm = vcsRowMenu(both, "git");
+  expect(mm.map((i) => i.action)).toEqual(["stage", "unstage", "discard"]);
+  expect(mm.map((i) => i.headerLabel)).toEqual(["暂存", "取消暂存", "丢弃"]);
+  // 未跟踪：可暂存，但不能走丢弃（走删除文件，进回收站）
+  const un = vcsRowMenu(untracked, "git");
+  expect(un.map((i) => i.action)).toEqual(["stage", "delete"]);
+  expect(un[1].label).toBe("删除文件…");
+  expect(un[1].destructive).toBe(true);
+  expect(un[1].confirmBody).toContain("a.ts");
+});
+
+test("svn 行操作入口：无暂存区，按状态区分添加 / 还原 / 删除", () => {
+  const unversioned = change({ repoKind: "svn", status: "?", indexStatus: "", worktreeStatus: "" });
+  const added = change({ repoKind: "svn", status: "A", indexStatus: "", worktreeStatus: "" });
+  const modified = change({ repoKind: "svn", status: "M", indexStatus: "", worktreeStatus: "" });
+
+  // 未纳入版本控制：只显示添加到版本库，不出现暂存 / 取消暂存
+  const un = vcsRowMenu(unversioned, "svn");
+  expect(un.map((i) => i.label)).toEqual(["添加到版本库"]);
+  expect(un[0].action).toBe("stage");
+  // 已添加：可还原，不能删除
+  expect(vcsRowMenu(added, "svn").map((i) => i.label)).toEqual(["还原更改…"]);
+  expect(vcsRowMenu(added, "svn")[0].svnVerb).toBe("revert");
+  // 已修改：还原 + 从版本库删除；都走 vcs_discard 但 svnVerb 不同
+  const mod = vcsRowMenu(modified, "svn");
+  expect(mod.map((i) => i.label)).toEqual(["还原更改…", "从版本库删除…"]);
+  expect(mod.map((i) => i.action)).toEqual(["discard", "discard"]);
+  expect(mod.map((i) => i.svnVerb)).toEqual(["revert", "delete"]);
+  expect(mod.every((i) => i.destructive)).toBe(true);
+  // svn 任何状态都不出现暂存 / 取消暂存
+  for (const c of [unversioned, added, modified]) {
+    const labels = vcsRowMenu(c, "svn").map((i) => i.label);
+    expect(labels).not.toContain("暂存");
+    expect(labels).not.toContain("取消暂存");
+  }
+});
 
 test("变更文件树：目录层级、树状前缀与折叠", () => {
   const list = [

@@ -198,6 +198,129 @@ export function changeKey(c: VcsChange): string {
   return `${c.commitId ?? ""}:${String(c.path ?? "").toLowerCase()}`;
 }
 
+// ---- 工作区写操作入口（右键菜单 / diff 头部共用） -------------------------
+
+/** 右键菜单 / diff 头部可用的写操作类别。 */
+export type VcsRowAction = "stage" | "unstage" | "discard" | "delete";
+
+/** 一个写操作入口的描述（菜单与 diff 头部由同源数据决定可见性）。 */
+export interface VcsRowMenuItem {
+  action: VcsRowAction;
+  /** 右键菜单文案。 */
+  label: string;
+  /** diff 头部短文案。 */
+  headerLabel: string;
+  /** 危险操作：需要二次确认，菜单用 destructive 样式。 */
+  destructive: boolean;
+  confirmTitle: string;
+  confirmBody: string;
+  /** svn 的 discard 语义：还原（revert）还是删除（delete）；非 svn 为空串。 */
+  svnVerb?: "revert" | "delete";
+}
+
+/** git 暂存区是否有该文件的改动（X 非空、非非法值）。 */
+export function isGitStaged(c: VcsChange): boolean {
+  const x = c.indexStatus ?? "";
+  return x.length > 0 && x !== " " && x !== "?";
+}
+
+/** git 工作区是否有该文件的改动（Y 非空；未跟踪 `??` 的 Y 为 `?`，也算可暂存）。 */
+export function isGitUnstaged(c: VcsChange): boolean {
+  const y = c.worktreeStatus ?? "";
+  return y.length > 0 && y !== " ";
+}
+
+/** 工作区变更行 / diff 头部的操作入口（按仓库类型与状态决定可见性）。 */
+export function vcsRowMenu(c: VcsChange, repoKind?: string): VcsRowMenuItem[] {
+  const kind = String(repoKind || c.repoKind || "").toLowerCase();
+  const name = c.name || c.path;
+  const items: VcsRowMenuItem[] = [];
+
+  if (kind === "svn") {
+    if (c.status === "?") {
+      items.push({
+        action: "stage",
+        label: "添加到版本库",
+        headerLabel: "添加",
+        destructive: false,
+        confirmTitle: "",
+        confirmBody: "",
+      });
+    }
+    const revertible = ["M", "A", "D", "!", "R", "U"].includes(c.status);
+    if (revertible) {
+      items.push({
+        action: "discard",
+        label: "还原更改…",
+        headerLabel: "还原",
+        destructive: true,
+        confirmTitle: "还原更改",
+        confirmBody: `确定要还原「${name}」的更改吗？还原后无法恢复。`,
+        svnVerb: "revert",
+      });
+    }
+    const versioned = !["?", "A", "D", "!"].includes(c.status);
+    if (versioned) {
+      items.push({
+        action: "discard",
+        label: "从版本库删除…",
+        headerLabel: "删除",
+        destructive: true,
+        confirmTitle: "从版本库删除",
+        confirmBody: `确定要从版本库删除「${name}」吗？删除会标记为待提交，提交后生效。`,
+        svnVerb: "delete",
+      });
+    }
+    return items;
+  }
+
+  const unstaged = isGitUnstaged(c);
+  const staged = isGitStaged(c);
+  if (unstaged) {
+    items.push({
+      action: "stage",
+      label: "暂存",
+      headerLabel: "暂存",
+      destructive: false,
+      confirmTitle: "",
+      confirmBody: "",
+    });
+  }
+  if (staged) {
+    items.push({
+      action: "unstage",
+      label: "取消暂存",
+      headerLabel: "取消暂存",
+      destructive: false,
+      confirmTitle: "",
+      confirmBody: "",
+    });
+  }
+  const untracked = c.status === "?";
+  // 已跟踪且有未暂存改动才可丢弃（未跟踪文件走「删除文件」，不在此处理）。
+  if (!untracked && unstaged) {
+    items.push({
+      action: "discard",
+      label: "丢弃更改…",
+      headerLabel: "丢弃",
+      destructive: true,
+        confirmTitle: "丢弃更改",
+        confirmBody: `确定要丢弃「${name}」的未提交更改吗？丢弃后无法恢复。`,
+      });
+  }
+  if (untracked) {
+    items.push({
+      action: "delete",
+      label: "删除文件…",
+      headerLabel: "删除",
+      destructive: true,
+      confirmTitle: "删除文件",
+      confirmBody: `确定要把「${name}」移到回收站吗？`,
+    });
+  }
+  return items;
+}
+
 
 // ---- 树状展示 -------------------------------------------------------------
 

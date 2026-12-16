@@ -61,7 +61,7 @@ test("取消父级会连带取消其下所有嵌套仓库", async () => {
   );
 });
 
-test("绑定选中仓库后左栏按层级展示且不显示仓库类型", async () => {
+test("绑定选中仓库后左栏按层级展示并显示仓库类型徽标", async () => {
   const app = await boot();
   await openRepoPicker(app);
 
@@ -79,5 +79,6 @@ test("绑定选中仓库后左栏按层级展示且不显示仓库类型", async
   const texts = app.texts().join("\n");
   // 配置跨测试运行持久：首次是「已绑定 1 个仓库」，重复运行则是「跳过 1 个重复项」。
   expect(/已绑定 1 个仓库|跳过 1 个重复项/.test(texts)).toBe(true);
-  expect(texts).not.toContain("SVN");
+  // 文件夹行展示 git / svn 徽标，便于在变更模式里快速识别仓库。
+  expect(app.shows("id:folder-repo-legacy")).toBe(true);
 });

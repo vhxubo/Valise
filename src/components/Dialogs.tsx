@@ -18,6 +18,8 @@ import {
   selectAllRepos,
   toggleRepoExpand,
   toggleRepoNode,
+  zipProgress,
+  zipProgressOpen,
 } from "../store";
 import { CENTER_LAYER_STYLE, cls, shortPath } from "../ui";
 
@@ -29,6 +31,8 @@ const BTN_PRIMARY =
   "h-7 items-center justify-center rounded-md bg-primary px-3 hover:bg-primary/90 active:bg-primary/80";
 const BTN_OUTLINE =
   "h-7 items-center justify-center rounded-md border border-border bg-background px-3 hover:bg-accent active:bg-accent/70";
+const BTN_DESTRUCTIVE =
+  "h-7 items-center justify-center rounded-md bg-destructive px-3 hover:bg-destructive/90 active:bg-destructive/80";
 
 /** 仓库类型徽标配色（与左栏一致）。 */
 function kindTone(kind: string): string {
@@ -63,16 +67,24 @@ export function Dialogs() {
               <View
                 class={cls(
                   "size-6 shrink-0 items-center justify-center rounded-full",
-                  dialog()!.tone === "error" ? "bg-destructive/10" : "bg-primary/10",
+                  dialog()!.tone === "error"
+                    ? "bg-destructive/10"
+                    : dialog()!.tone === "warning"
+                      ? "bg-warning/15"
+                      : "bg-primary/10",
                 )}
               >
                 <Text
                   class={cls(
                     "text-[12px] font-bold",
-                    dialog()!.tone === "error" ? "text-destructive" : "text-primary",
+                    dialog()!.tone === "error"
+                      ? "text-destructive"
+                      : dialog()!.tone === "warning"
+                        ? "text-warning"
+                        : "text-primary",
                   )}
                 >
-                  {dialog()!.tone === "error" ? "!" : "i"}
+                  {dialog()!.tone === "info" ? "i" : "!"}
                 </Text>
               </View>
               <Text
@@ -86,9 +98,30 @@ export function Dialogs() {
             </View>
             <Text class="text-[11px] leading-relaxed text-muted-foreground">{dialog()!.body}</Text>
             <View class="flex-row justify-end gap-2">
-              <Button class={BTN_PRIMARY} onPress={() => dialog.set(null)}>
-                <Text class="text-[12px] font-medium text-primary-foreground">知道了</Text>
-              </Button>
+              {dialog()!.onConfirm ? (
+                <>
+                  <Button testID="dialog-cancel" class={BTN_OUTLINE} onPress={() => dialog.set(null)}>
+                    <Text class="text-[12px] font-medium text-foreground">取消</Text>
+                  </Button>
+                  <Button
+                    testID="dialog-confirm"
+                    class={dialog()!.tone === "warning" ? BTN_DESTRUCTIVE : BTN_PRIMARY}
+                    onPress={() => {
+                      const act = dialog()?.onConfirm;
+                      dialog.set(null);
+                      act?.();
+                    }}
+                  >
+                    <Text class="text-[12px] font-medium text-primary-foreground">
+                      {dialog()!.confirmLabel || "确认"}
+                    </Text>
+                  </Button>
+                </>
+              ) : (
+                <Button class={BTN_PRIMARY} onPress={() => dialog.set(null)}>
+                  <Text class="text-[12px] font-medium text-primary-foreground">知道了</Text>
+                </Button>
+              )}
             </View>
           </View>
         </Dialog>
@@ -102,6 +135,9 @@ export function Dialogs() {
 
       {/* 仓库层级选择 */}
       {repoPick() ? <RepoPickBox /> : null}
+
+      {/* 压缩进度：可见性单独订阅，进度数值变化不重建弹窗 */}
+      {zipProgressOpen() ? <ZipProgressBox /> : null}
 
       {/* 轻提示 */}
       {notice() ? (
@@ -132,6 +168,55 @@ export function Dialogs() {
         </View>
       ) : null}
     </View>
+  );
+}
+
+/** 压缩进度条：百分比按文件数算；扫描阶段总量未知时用不确定态（条纹滚动感用文字说明代替）。 */
+function ZipProgressBox() {
+  // 进度值必须在 JSX 表达式里读取：提前取成 const 会定格在弹窗创建那一刻。
+  // 可见性已由 zipProgressOpen 单独订阅，这里数值更新只改文本 / 宽度，不重建 Dialog。
+  const scanning = () => {
+    const p = zipProgress();
+    return !p || p.phase === "scan" || p.total === 0;
+  };
+  const pct = () => {
+    const p = zipProgress();
+    if (!p || scanning()) return 0;
+    return Math.min(100, Math.round((p.done / p.total) * 100));
+  };
+  const label = () => {
+    const p = zipProgress();
+    if (!p || scanning()) return "正在扫描文件…";
+    if (p.phase === "done") return "压缩完成";
+    if (p.phase === "error") return "压缩失败";
+    return `正在压缩 ${p.done} / ${p.total} 个文件`;
+  };
+  const current = () => zipProgress()?.current || "\u00a0";
+  return (
+    <Dialog open animation="none" backdropClass="bg-scrim" style={CENTER_LAYER_STYLE}>
+      <View class={CARD} testID="zip-progress">
+        <View class="gap-1">
+          <Text class="text-[13px] font-semibold text-foreground">压缩到 zip</Text>
+          <Text testID="zip-progress-label" class="text-[11px] text-muted-foreground">
+            {label()}
+          </Text>
+        </View>
+        <View class="h-2 overflow-hidden rounded-full bg-muted" testID="zip-progress-track">
+          <View
+            class="h-full rounded-full bg-primary"
+            style={{ width: `${pct()}%` }}
+            testID="zip-progress-fill"
+          />
+        </View>
+        <Text
+          testID="zip-progress-current"
+          class="text-[11px] text-muted-foreground truncate"
+          tooltip={current()}
+        >
+          {current()}
+        </Text>
+      </View>
+    </Dialog>
   );
 }
 

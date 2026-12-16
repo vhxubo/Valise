@@ -29,6 +29,12 @@ export function formatElapsed(ms: number): string {
   return `${(ms / 1000).toFixed(2)} s`;
 }
 
+/** 压缩包时间戳：本地时间精确到分钟（`YYYY-MM-DD_HHmm`），不含 Windows 文件名非法字符。 */
+export function zipTimeStamp(d: Date): string {
+  const p2 = (n: number) => (n < 10 ? `0${n}` : `${n}`);
+  return `${d.getFullYear()}-${p2(d.getMonth() + 1)}-${p2(d.getDate())}_${p2(d.getHours())}${p2(d.getMinutes())}`;
+}
+
 /** 把异常折成一句可读的话（去掉 `Error: ` 前缀）。 */
 export function errText(e: unknown): string {
   const raw = e instanceof Error ? e.message : String(e);
@@ -46,6 +52,23 @@ export function pathTail(p: string, levels = 2): string {
   const parts = normalized.replace(/^[A-Za-z]:/, "").split("\\").filter((x) => x.length > 0);
   if (parts.length <= levels) return normalized;
   return `…\\${parts.slice(-levels).join("\\")}`;
+}
+
+/**
+ * 搜索结果行的展示路径：优先保留末 `levels` 级，前面用 `…` 省略。
+ *
+ * 与 `pathTail` 不同，这里传进来的是已经分好的层级片段（如 分组名 / 根目录名 / 相对目录），
+ * 片段之间用 `sep` 连接；空片段会被忽略。结果行宽度有限，把辨识度最低的开头让给省略号，
+ * 末两级（根目录 + 相对目录）始终可见；完整路径仍由 tooltip 提供。
+ */
+export function pathTailParts(
+  parts: readonly string[],
+  levels = 2,
+  sep = " / ",
+): string {
+  const items = parts.filter((p) => !!p);
+  if (items.length <= levels) return items.join(sep);
+  return `…${sep}${items.slice(-levels).join(sep)}`;
 }
 
 /**
@@ -82,6 +105,41 @@ export function treePrefixes<T>(items: T[], depthOf: (item: T) => number): strin
     out.push(`${prefix}${isLast ? "└─ " : "├─ "}`);
   }
   return out;
+}
+
+/** 路径最后一段（文件名 / 目录名）。 */
+export function fileNameOf(p: string): string {
+  const norm = p.replace(/[\\/]+$/, "");
+  const i = Math.max(norm.lastIndexOf("\\"), norm.lastIndexOf("/"));
+  return i >= 0 ? norm.slice(i + 1) : norm;
+}
+
+/** 小写后缀（不带点）；无后缀或隐藏文件（`.gitignore`）返回空串。 */
+export function extOf(p: string): string {
+  const base = fileNameOf(p);
+  const i = base.lastIndexOf(".");
+  return i > 0 ? base.slice(i + 1).toLowerCase() : "";
+}
+
+/** 上级目录；盘符根目录（`C:\`）返回 null。 */
+export function parentPath(p: string): string | null {
+  const norm = p.replace(/\//g, "\\").replace(/\\+$/, "");
+  if (/^[A-Za-z]:$/.test(norm)) return null;
+  if (/^[A-Za-z]:\\[^\\]+$/.test(norm)) return norm.slice(0, 3);
+  const i = norm.lastIndexOf("\\");
+  if (i <= 0) return null;
+  return norm.slice(0, i);
+}
+
+/** 校验重命名输入：通过返回 null，否则返回可读错误。 */
+export function validateFileName(raw: string): string | null {
+  const name = raw.trim();
+  if (!name) return "名称不能为空";
+  if (name === "." || name === "..") return "名称不能是 . 或 ..";
+  const bad = ['\\', '/', ':', '*', '?', '"', '<', '>', '|'].find((ch) => name.includes(ch));
+  if (bad) return `名称不能包含 \\ / : * ? " < > | 等字符（发现 ${bad}）`;
+  if (/[\u0000-\u001f]/.test(name)) return "名称不能包含控制字符";
+  return null;
 }
 
 /**

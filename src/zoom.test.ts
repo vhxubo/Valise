@@ -3,7 +3,9 @@ import { expect, test } from "nsh/test";
 
 import {
   accumulateWheel,
+  claimImageWheel,
   clampZoom,
+  consumeImageWheelClaim,
   stepZoom,
   zoomPercent,
   ZOOM_STEPS,
@@ -48,4 +50,12 @@ test("百分比展示", () => {
   expect(zoomPercent(1)).toBe("100%");
   expect(zoomPercent(1.25)).toBe("125%");
   expect(zoomPercent(0.67)).toBe("67%");
+});
+
+test("图片滚轮消费标志只生效一次", () => {
+  expect(consumeImageWheelClaim()).toBe(false);
+  claimImageWheel();
+  // 同一次事件冒泡到整页缩放壳时消费一次即失效。
+  expect(consumeImageWheelClaim()).toBe(true);
+  expect(consumeImageWheelClaim()).toBe(false);
 });
