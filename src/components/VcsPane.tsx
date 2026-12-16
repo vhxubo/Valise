@@ -5,23 +5,32 @@ import { ContextMenu, MenuItem, ResizablePanel, ResizablePanelGroup } from "nsh/
 import type { CustomMenu, VcsChange } from "valise-native";
 
 import {
+  activeGroups,
+  cancelVcs,
   clearVcsStatusFilter,
   config,
   copyPath,
+  copyText,
+  handleVcsAction,
   isVcsSelected,
   isVcsStatusActive,
+  openCommitDialog,
   openElevated,
   openInPowerShell,
   openVcsChange,
   query,
   reveal,
   runCustomMenu,
+  selectAllFolders,
+  selectFolder,
   selectVcsChange,
   setVcsDiffWidth,
   toggleTreeCollapsed,
   toggleVcsCommit,
   toggleVcsStatus,
+  vcsActionBusy,
   vcsChangeSections,
+  vcsCommitRepo,
   vcsExcludedStatuses,
   vcsCollapsedCommits,
   VCS_DIFF_MAX_WIDTH,
@@ -35,7 +44,9 @@ import {
   vcsHistoryLimit,
   vcsHistoryViews,
   vcsLoading,
+  vcsScopeReady,
   vcsSelected,
+  vcsStagedCount,
   vcsStatus,
   vcsSummary,
   zoom,
@@ -47,7 +58,8 @@ import {
 import { cls, formatElapsed, isDoubleClick, shortPath } from "../ui";
 import { FileIcon } from "./FileIcon";
 import { TreeGuides } from "./Tree";
-import type { ChangeTreeRow, DiffLineKind } from "../vcs";
+import { ZoomControl } from "./ZoomControl";
+import { vcsRowMenu, type ChangeTreeRow, type DiffLineKind, type VcsRowMenuItem } from "../vcs";
 import { formatTimestamp } from "../vcs";
 
 const POPUP = "min-w-(--z-208) rounded-(--z-8) border border-border bg-popover p-(--z-4) shadow-xl";
@@ -113,6 +125,8 @@ function ChangeRow(props: { change: () => VcsChange; guides?: number }) {
     (config()?.menus ?? []).filter((m) => m.enabled && m.target === "file");
   const selected = () => isVcsSelected(c());
   const rowKey = () => `${c().commitId}:${c().path}`;
+  const rowActions = (): VcsRowMenuItem[] =>
+    vcsTab() === "worktree" ? vcsRowMenu(c(), c().repoKind) : [];
 
   return (
     <ContextMenu
@@ -155,6 +169,24 @@ function ChangeRow(props: { change: () => VcsChange; guides?: number }) {
         </View>
       }
     >
+      <Each of={rowActions()}>
+        {(item) => (
+          <MenuItem
+            class={ITEM}
+            destructive={item().destructive}
+            onSelect={() => handleVcsAction(c(), item())}
+          >
+            <Text
+              class={cls(
+                "text-(length:--z-12)",
+                item().destructive ? "text-destructive" : "",
+              )}
+            >
+              {item().label}
+            </Text>
+          </MenuItem>
+        )}
+      </Each>
       <MenuItem class={ITEM} onSelect={() => openVcsChange(c())}>
         <Text class="text-(length:--z-12)">打开</Text>
       </MenuItem>
@@ -189,6 +221,11 @@ function ChangeRow(props: { change: () => VcsChange; guides?: number }) {
           </MenuItem>
         )}
       </Each>
+      {c().commitId ? (
+        <MenuItem class={ITEM} onSelect={() => copyText(c().commitId, "已复制提交 ID")}>
+          <Text class="text-(length:--z-12)">复制提交 ID</Text>
+        </MenuItem>
+      ) : null}
     </ContextMenu>
   );
 }
@@ -272,7 +309,7 @@ function WorktreeList() {
           repoCount() === 0 ? (
             <ListEmpty
               title="当前范围里没有 git / svn 仓库"
-              hint="只支持 git 与 svn 仓库（绑定仓库子目录也可以）；可在左侧选择具体文件夹后重试。"
+              hint="该文件夹不是 git / svn 仓库；在左侧选择带 git / svn 标记的文件夹，或点空态里的「查看全部变更」。"
             />
           ) : (
             <ListEmpty
@@ -457,6 +494,31 @@ function commitContext(change: VcsChange): string {
 function DiffPanel() {
   const sel = vcsSelected;
   const d = vcsDiff;
+  const headerActions = (): VcsRowMenuItem[] => {
+    const c = sel();
+    if (!c || vcsTab() !== "worktree" || c.repoKind.toLowerCase() !== "git") return [];
+    return vcsRowMenu(c, c.repoKind)
+      .filter(
+        (i) => i.action === "stage" || i.action === "unstage" || i.action === "discard",
+      )
+      .slice(0, 2);
+  };
+  const busyAction = () => {
+    const b = vcsActionBusy();
+    const c = sel();
+    if (!b || !c || b.path !== c.path) return null;
+    return b.action;
+  };
+  const actionTestId = (action: string) =>
+    action === "stage" ? "vcs-stage" : action === "unstage" ? "vcs-unstage" : "vcs-discard";
+  const busyText = (action: string) =>
+    action === "stage"
+      ? "暂存中…"
+      : action === "unstage"
+        ? "取消暂存中…"
+        : action === "discard"
+          ? "丢弃中…"
+          : "处理中…";
   return (
     <View testID="vcs-diff-pane" class="flex-1" style={{ minHeight: 0, minWidth: 0 }}>
       {!sel() ? (
@@ -493,6 +555,48 @@ function DiffPanel() {
                   -{vcsDiffStat().del}
                 </Text>
               ) : null}
+              <Each of={headerActions()}>
+                {(item) => {
+                  const action = () => item().action;
+                  const isBusy = () => busyAction() === action();
+                  const anyBusy = () => busyAction() !== null;
+                  const label = () => (isBusy() ? busyText(action()) : item().headerLabel);
+                  const primary = () => action() === "stage";
+                  const danger = () => action() === "discard";
+                  return (
+                    <View
+                      testID={actionTestId(action())}
+                      class={cls(
+                        "shrink-0 rounded-(--z-4) px-(--z-6) py-(--z-2) active:opacity-80",
+                        primary()
+                          ? "bg-primary hover:bg-primary/90"
+                          : danger()
+                            ? "border border-destructive/40 bg-background hover:bg-destructive/10 active:bg-destructive/20"
+                            : "border border-border bg-background hover:bg-accent active:bg-accent/70",
+                        anyBusy() ? "opacity-60" : "",
+                      )}
+                      onPress={() => {
+                        if (anyBusy()) return;
+                        const c = sel();
+                        if (c) handleVcsAction(c, item(), { fromHeader: true });
+                      }}
+                    >
+                      <Text
+                        class={cls(
+                          "text-(length:--z-10)",
+                          primary()
+                            ? "font-medium text-primary-foreground"
+                            : danger()
+                              ? "text-destructive"
+                              : "text-muted-foreground",
+                        )}
+                      >
+                        {label()}
+                      </Text>
+                    </View>
+                  );
+                }}
+              </Each>
               <View
                 testID="vcs-open"
                 class="shrink-0 rounded-(--z-4) bg-primary px-(--z-6) py-(--z-2) hover:bg-primary/90 active:bg-primary/80"
@@ -582,6 +686,81 @@ function DiffPanel() {
   );
 }
 
+/** 当前生效分组里的 git / svn 仓库文件夹（空态引导里给快捷入口）。 */
+function repoFolders() {
+  const cfg = config();
+  if (!cfg) return [];
+  const active = new Set(activeGroups());
+  return cfg.groups
+    .filter((g) => active.has(g.id))
+    .flatMap((g) => g.folders)
+    .filter((f) => {
+      const kind = String(f.repoKind || "").toLowerCase();
+      return kind === "git" || kind === "svn";
+    });
+}
+
+/** 变更模式空态引导：默认不扫描全部，提示在左侧选择文件夹或显式查看全部。 */
+function VcsGuide() {
+  return (
+    <View testID="vcs-guide" class="flex-1 items-center justify-center gap-(--z-10) p-(--z-16)">
+      <View class="size-(--z-40) items-center justify-center rounded-(--z-12) border border-border bg-muted/50">
+        <Text class="text-(length:--z-16) text-muted-foreground">±</Text>
+      </View>
+      <View class="items-center gap-(--z-4)">
+        <Text class="text-(length:--z-12) font-semibold text-foreground">
+          {vcsTab() === "worktree" ? "选择一个文件夹查看变更" : "选择一个文件夹查看提交历史"}
+        </Text>
+        <Text class="max-w-(--z-420) text-center text-(length:--z-11) leading-relaxed text-muted-foreground">
+          在左侧点击文件夹，只读取它的工作区改动与历史；默认不扫描全部文件夹。
+        </Text>
+      </View>
+      {repoFolders().length > 0 ? (
+        <View class="max-w-(--z-420) flex-row flex-wrap items-center justify-center gap-(--z-6)">
+          <Each of={repoFolders()}>
+            {(f) => (
+              <View
+                testID={`vcs-guide-folder-${f().name}`}
+                tooltip={f().path}
+                class="flex-row items-center gap-(--z-4) rounded-full border border-border bg-card px-(--z-8) py-(--z-2) hover:border-primary/40 hover:bg-primary/5 active:bg-primary/10"
+                onPress={() => selectFolder(f().id, false, false)}
+              >
+                <View
+                  class={cls(
+                    "rounded-(--z-4) px-(--z-4) py-px",
+                    String(f().repoKind).toLowerCase() === "git" ? "bg-warning/15" : "bg-primary/10",
+                  )}
+                >
+                  <Text
+                    class={cls(
+                      "text-(length:--z-9) font-semibold uppercase",
+                      String(f().repoKind).toLowerCase() === "git" ? "text-warning" : "text-primary",
+                    )}
+                  >
+                    {f().repoKind}
+                  </Text>
+                </View>
+                <Text class="text-(length:--z-11) font-medium text-foreground">{f().name}</Text>
+              </View>
+            )}
+          </Each>
+        </View>
+      ) : (
+        <Text class="text-(length:--z-10) text-muted-foreground">
+          当前生效分组里没有 git / svn 仓库
+        </Text>
+      )}
+      <View
+        testID="vcs-show-all"
+        class="rounded-(--z-6) border border-border bg-background px-(--z-10) py-(--z-4) hover:bg-accent active:bg-accent/70"
+        onPress={() => selectAllFolders()}
+      >
+        <Text class="text-(length:--z-11) font-medium text-foreground">查看全部变更</Text>
+      </View>
+    </View>
+  );
+}
+
 /** 变更模式主视图：元信息栏 + 左列表 / 右 diff + 底部状态条。 */
 export function VcsView() {
   const warnings = () =>
@@ -593,6 +772,8 @@ export function VcsView() {
 
   return (
     <View class="flex-1" style={{ minHeight: 0, minWidth: 0 }}>
+      {vcsScopeReady() ? (
+        <>
       {/* 元信息栏 */}
       <View
         class="flex-row items-center gap-(--z-6) border-b border-border bg-card/60 px-(--z-8) py-(--z-4)"
@@ -679,8 +860,40 @@ export function VcsView() {
         ) : null}
         <View class="flex-1" />
         {query().trim() ? (
-          <View class="shrink-0 rounded-full bg-primary/10 px-(--z-6) py-px">
+          <View
+            testID="vcs-filter-clear"
+            tooltip="清空路径筛选词"
+            class="shrink-0 flex-row items-center gap-(--z-2) rounded-full bg-primary/10 px-(--z-6) py-px hover:bg-primary/15 active:bg-primary/20"
+            onPress={() => query.set("")}
+          >
             <Text class="text-(length:--z-9) font-medium text-primary">筛选：{query().trim()}</Text>
+            <Text class="text-(length:--z-9) text-primary">×</Text>
+          </View>
+        ) : null}
+        {vcsCommitRepo() ? (
+          <View
+            testID="vcs-commit"
+            tooltip={vcsStagedCount() > 0 ? "提交已暂存的文件" : "先暂存要提交的文件"}
+            class={cls(
+              "shrink-0 rounded-(--z-4) px-(--z-6) py-px active:opacity-80",
+              vcsStagedCount() > 0
+                ? "bg-primary hover:bg-primary/90"
+                : "border border-border bg-muted opacity-60",
+            )}
+            onPress={() => {
+              if (vcsStagedCount() > 0) openCommitDialog();
+            }}
+          >
+            <Text
+              class={cls(
+                "text-(length:--z-10)",
+                vcsStagedCount() > 0
+                  ? "font-medium text-primary-foreground"
+                  : "text-muted-foreground",
+              )}
+            >
+              提交({vcsStagedCount()})
+            </Text>
           </View>
         ) : null}
         <Text
@@ -713,21 +926,47 @@ export function VcsView() {
           <DiffPanel />
         </ResizablePanel>
       </ResizablePanelGroup>
+        </>
+      ) : (
+        <VcsGuide />
+      )}
 
-      {/* 底部状态条 */}
-      <View class="flex-row items-center gap-(--z-6) border-t border-border bg-card/60 px-(--z-8) py-(--z-4)">
+      {/* 底部状态条：右端放缩放控件 */}
+      <View testID="status-bar" class="flex-row items-center gap-(--z-6) border-t border-border bg-card/60 px-(--z-8) py-(--z-4)">
         <View class={cls("size-(--z-6) rounded-full", vcsLoading() ? "bg-warning" : "bg-success")} />
         <Text class="text-(length:--z-10) text-muted-foreground">
           {vcsLoading()
             ? "正在读取版本库…"
-            : vcsTab() === "worktree"
-              ? "工作区状态：git status / svn status"
-              : `历史记录：最近 ${vcsHistoryLimit()} 次提交（git log / svn log）`}
+            : !vcsScopeReady()
+              ? vcsTab() === "worktree"
+                ? "未选择文件夹 · 在左侧选择文件夹查看变更，或点「查看全部变更」"
+                : "未选择文件夹 · 在左侧选择文件夹查看提交历史"
+              : vcsTab() === "worktree"
+                ? "工作区状态：git status / svn status"
+                : `历史记录：最近 ${vcsHistoryLimit()} 次提交（git log / svn log）`}
         </Text>
         <View class="flex-1" />
-        <Text class="text-(length:--z-10) text-muted-foreground">
-          单击查看 diff · 双击打开文件 · 右键更多操作
-        </Text>
+        {vcsLoading() ? (
+          <View
+            testID="status-cancel"
+            class="rounded-(--z-4) px-(--z-6) py-px hover:bg-accent active:bg-accent/70"
+            onPress={() => cancelVcs()}
+          >
+            <Text class="text-(length:--z-10) text-primary">取消</Text>
+          </View>
+        ) : !vcsScopeReady() ? (
+          <Text class="text-(length:--z-10) text-muted-foreground">
+            默认不扫描全部文件夹
+          </Text>
+        ) : (
+          <Text
+            tooltip="单击文件查看 diff，双击用默认程序打开；↑↓ 切换选中文件，Enter 打开；右键查看更多操作。"
+            class="text-(length:--z-10) text-muted-foreground"
+          >
+            单击查看 diff · 双击打开 · ↑↓ 选择 · Enter 打开 · 右键更多
+          </Text>
+        )}
+        <ZoomControl />
       </View>
     </View>
   );

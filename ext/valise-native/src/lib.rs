@@ -9,6 +9,7 @@
 //! * `preview` —— 单文件预览：文本解码 / 截断、图片 data URL、二进制与缺失状态；
 //! * `vcs`     —— git / svn 的工作区状态、最近提交改动的文件列表与单文件 diff；
 //! * `shell`   —— PowerShell 打开 / 管理员提权 / 打开所在目录 / 复制路径；
+//! * `archive` —— 目录压缩为 zip（包内不套目录名）；
 //! * `menu`    —— 自定义右键菜单的占位符替换与执行；
 //! * `sysproc` —— 子进程封装（隐藏控制台窗口、捕获输出）；
 //! * `tools`   —— `fd.exe` / `rg.exe` 的定位与版本探测；
@@ -19,6 +20,7 @@
 
 use nsh_core::prelude::*;
 
+mod archive;
 mod config;
 mod menu;
 mod model;
@@ -29,6 +31,7 @@ mod repos;
 mod search;
 mod shell;
 mod sysproc;
+mod terminal;
 mod tools;
 mod vcs;
 mod winc;
@@ -123,9 +126,19 @@ impl Valise {
         off(move || config::rename_folder(&folder_id, &name)).await
     }
 
+    /// 设置固定文件夹的侧栏别名（空字符串清除）。
+    pub async fn set_folder_alias(folder_id: String, alias: String) -> Result<Config, String> {
+        off(move || config::set_folder_alias(&folder_id, &alias)).await
+    }
+
     /// 把固定文件夹移动到另一个分组。
     pub async fn move_folder(folder_id: String, group_id: String) -> Result<Config, String> {
         off(move || config::move_folder(&folder_id, &group_id)).await
+    }
+
+    /// 调整一个分组内固定文件夹的展示顺序（`folder_ids` 为该组全部 id 的新顺序）。
+    pub async fn reorder_folders(group_id: String, folder_ids: Vec<String>) -> Result<Config, String> {
+        off(move || config::reorder_folders(&group_id, folder_ids)).await
     }
 
     /// 新建分组。
@@ -259,6 +272,70 @@ impl Valise {
         off(move || vcs::diff(&repo_kind, &repo_root, &path, &scope, &commit_id, &old_path)).await
     }
 
+    /// 同目录重命名文件 / 文件夹：非法字符、已存在、越界路径会被拒绝；返回新绝对路径。
+    pub async fn rename_path(path: String, new_name: String) -> Result<String, String> {
+        off(move || paths::rename_path(&path, &new_name)).await
+    }
+
+    /// 把文件 / 文件夹移到系统回收站（Windows `SHFileOperationW`，可撤销）。
+    pub async fn delete_to_trash(path: String) -> Result<ActionOutcome, String> {
+        off(move || shell::delete_to_trash(&path)).await
+    }
+
+    /// 把目录内容压缩成 zip，zip 放在目录同级；包内是目录里的内容，不套一层目录名。
+    /// `zip_name` 为纯文件名（由 UI 按本地时间拼好），同名冲突时后端自动加序号；
+    /// `job_id` 用于 UI 轮询进度。
+    pub async fn zip_directory(
+        path: String,
+        zip_name: String,
+        job_id: String,
+    ) -> Result<ActionOutcome, String> {
+        off(move || archive::zip_directory(&path, &zip_name, &job_id)).await
+    }
+
+    /// 读取一次压缩进度。UI 轮询时传入发起时的 `job_id`，不匹配则返回空进度。
+    pub async fn zip_progress(job_id: String) -> Result<ZipProgress, String> {
+        Ok(archive::progress(&job_id))
+    }
+
+    /// 暂存 / 添加到版本库：git `add`；svn `add`。
+    pub async fn vcs_stage(
+        repo_kind: String,
+        repo_root: String,
+        path: String,
+    ) -> Result<ActionOutcome, String> {
+        off(move || vcs::stage(&repo_kind, &repo_root, &path)).await
+    }
+
+    /// 取消暂存（仅 git）：`restore --staged`，旧版退回 `reset HEAD`。
+    pub async fn vcs_unstage(
+        repo_kind: String,
+        repo_root: String,
+        path: String,
+    ) -> Result<ActionOutcome, String> {
+        off(move || vcs::unstage(&repo_kind, &repo_root, &path)).await
+    }
+
+    /// 丢弃更改 / 还原 / 从版本库删除：git `restore --worktree`；svn `revert` 或 `delete`。
+    pub async fn vcs_discard(
+        repo_kind: String,
+        repo_root: String,
+        path: String,
+        old_path: String,
+        action: String,
+    ) -> Result<ActionOutcome, String> {
+        off(move || vcs::discard(&repo_kind, &repo_root, &path, &old_path, &action)).await
+    }
+
+    /// 提交已暂存更改（仅 git），返回新提交短 id。
+    pub async fn vcs_commit(
+        repo_kind: String,
+        repo_root: String,
+        message: String,
+    ) -> Result<String, String> {
+        off(move || vcs::commit(&repo_kind, &repo_root, &message)).await
+    }
+
     /// 按配置打开文件（winc / 系统默认程序），文件夹交给资源管理器。
     pub async fn open_path(path: String) -> Result<ActionOutcome, String> {
         off(move || {
@@ -300,6 +377,37 @@ impl Valise {
     /// 复制路径到剪贴板。
     pub async fn copy_path(path: String) -> Result<ActionOutcome, String> {
         off(move || shell::copy_path(&path)).await
+    }
+
+    /// 打开一个内置真实终端会话（每个底部标签一个），以文件夹路径为工作目录。
+    /// 具体用哪个 shell 由「设置 → 终端」决定：默认按 PowerShell 7 → PowerShell → cmd 自动探测。
+    pub async fn terminal_open(cwd: String, cols: u32, rows: u32) -> Result<TerminalOpen, String> {
+        off(move || {
+            let cfg = config::load()?;
+            let shell = tools::terminal_shell(&cfg.settings);
+            terminal::open(&cwd, cols, rows, &shell)
+        })
+        .await
+    }
+
+    /// 往终端输入管道写入原始输入（键盘转成的字节 / 控制序列）。
+    pub async fn terminal_write(id: String, data: String) -> Result<(), String> {
+        terminal::write(&id, &data)
+    }
+
+    /// 同步伪控制台与屏幕模拟器的尺寸。
+    pub async fn terminal_resize(id: String, cols: u32, rows: u32) -> Result<(), String> {
+        terminal::resize(&id, cols, rows)
+    }
+
+    /// 轮询读取终端屏幕快照：`since` 与当前版本相同时只回报状态。
+    pub async fn terminal_read(id: String, since: u64) -> Result<TerminalSnapshot, String> {
+        terminal::read(&id, since)
+    }
+
+    /// 关闭指定会话并结束其进程树。
+    pub async fn terminal_close(id: String) -> Result<(), String> {
+        off(move || terminal::close(&id)).await
     }
 
     /// 执行一条自定义右键菜单项。

@@ -18,6 +18,8 @@ const MAX_TEXT_LINES: usize = 2000;
 const MAX_IMAGE_BYTES: u64 = 4 * 1024 * 1024;
 /// 判断二进制时检查的前缀字节数。
 const BINARY_SNIFF_BYTES: usize = 8192;
+/// 目录预览最多列出的条目数。
+const MAX_DIR_ENTRIES: usize = 500;
 
 /// 读取一个文件的预览信息。路径不存在 / 无权限不返回 Err，而是给出 `kind` 与 `message`，
 /// 界面统一按占位状态展示。
@@ -35,6 +37,7 @@ pub fn preview(path: &str) -> FilePreview {
         lines: 0,
         data_url: String::new(),
         message: String::new(),
+        entries: Vec::new(),
     };
 
     let meta = match fs::metadata(path) {
@@ -51,6 +54,7 @@ pub fn preview(path: &str) -> FilePreview {
     if meta.is_dir() {
         out.kind = "directory".into();
         out.message = "这是一个文件夹，无法预览".into();
+        out.entries = list_dir_entries(path);
         return out;
     }
     out.size = meta.len();
@@ -137,6 +141,49 @@ pub fn preview(path: &str) -> FilePreview {
         );
     }
     out
+}
+
+/// 列出目录条目（目录优先 → 名称不区分大小写，最多 500 项）。
+fn list_dir_entries(path: &str) -> Vec<DirEntry> {
+    let mut entries: Vec<DirEntry> = Vec::new();
+    let rd = match fs::read_dir(path) {
+        Ok(rd) => rd,
+        Err(_) => return entries,
+    };
+    for item in rd.flatten() {
+        let p = item.path();
+        let meta = match item.metadata() {
+            Ok(m) => m,
+            Err(_) => continue,
+        };
+        let is_dir = meta.is_dir();
+        let name = item.file_name().to_string_lossy().to_string();
+        let modified = meta
+            .modified()
+            .ok()
+            .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
+            .map(|d| d.as_secs())
+            .unwrap_or(0);
+        entries.push(DirEntry {
+            ext: if is_dir {
+                String::new()
+            } else {
+                paths::ext_of(&name)
+            },
+            name,
+            path: p.to_string_lossy().to_string(),
+            is_dir,
+            size: if is_dir { 0 } else { meta.len() },
+            modified,
+        });
+    }
+    entries.sort_by(|a, b| {
+        b.is_dir
+            .cmp(&a.is_dir)
+            .then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase()))
+    });
+    entries.truncate(MAX_DIR_ENTRIES);
+    entries
 }
 
 fn is_image_ext(ext: &str) -> bool {
@@ -340,6 +387,22 @@ mod tests {
         assert_eq!(base64_encode(b"fooba"), "Zm9vYmE=");
         assert_eq!(base64_encode(b"foobar"), "Zm9vYmFy");
         assert_eq!(base64_encode(&[0, 255, 128]), "AP+A");
+    }
+
+    #[test]
+    fn directory_preview_lists_entries_dirs_first() {
+        let dir = temp_dir();
+        fs::create_dir(dir.join("zeta")).unwrap();
+        fs::write(dir.join("Beta.txt"), b"x").unwrap();
+        fs::write(dir.join("alpha.md"), b"y").unwrap();
+        let p = preview(dir.to_str().unwrap());
+        assert_eq!(p.kind, "directory");
+        let names: Vec<&str> = p.entries.iter().map(|e| e.name.as_str()).collect();
+        assert_eq!(names, vec!["zeta", "alpha.md", "Beta.txt"]);
+        assert!(p.entries[0].is_dir);
+        assert_eq!(p.entries[1].ext, "md");
+        assert_eq!(p.entries[2].size, 1);
+        let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]

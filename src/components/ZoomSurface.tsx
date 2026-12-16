@@ -9,6 +9,7 @@ import {
   zoom,
   zoomFromWheel,
 } from "../store";
+import { consumeImageWheelClaim } from "../zoom";
 
 // 绑在应用根：整个窗口都能用，输入框里也不夺键（这些组合键不是编辑键）。
 // ctrl+plus 就是 Ctrl+=（nsh 的按键名按 US 布局的无 Shift 字符拼写）。
@@ -29,6 +30,8 @@ export function ZoomSurface(props: { children: any }) {
       style={{ minWidth: 0, minHeight: 0, overflow: "hidden" }}
       onWheel={(e) => {
         if (!e.modifiers.control) return;
+        // 图片预览里的 Ctrl+滚轮只缩放图片，不触发整页缩放。
+        if (consumeImageWheelClaim()) return;
         zoomFromWheel(e.delta.y, e.deltaMode);
       }}
     >

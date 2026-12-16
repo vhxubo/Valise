@@ -1,4 +1,4 @@
-/** 设置面板：工具路径、搜索参数、管理员后缀白名单、自定义右键菜单。 */
+/** 设置面板：工具路径、终端 shell、搜索参数、管理员后缀白名单、自定义右键菜单。 */
 
 import { Scroll, Text, View, signal } from "nsh";
 import { Button, Dialog, Input } from "nsh/base";
@@ -104,7 +104,7 @@ function StatusLine(props: { ok: boolean; text: string }) {
 export function SettingsPanel() {
   const cfg = config()!;
   const s: Settings = cfg.settings;
-  const tab = signal<"search" | "admin" | "menus">("search");
+  const tab = signal<"search" | "terminal" | "admin" | "menus">("search");
 
   const fdPath = signal(s.fdPath);
   const rgPath = signal(s.rgPath);
@@ -121,6 +121,9 @@ export function SettingsPanel() {
   const followLinks = signal(s.followSymlinks);
   const defaultMode = signal(s.defaultMode === "files" || s.defaultMode === "text" ? s.defaultMode : "vcs");
   const defaultView = signal(s.defaultView === "tree" ? "tree" : "flat");
+  const SHELL_MODES = ["auto", "pwsh7", "powershell", "cmd", "custom"];
+  const terminalShell = signal(SHELL_MODES.includes(s.terminalShell) ? s.terminalShell : "auto");
+  const terminalShellPath = signal(s.terminalShellPath);
 
   const menus = signal<CustomMenu[]>([...cfg.menus]);
   const editing = signal<string | null>(null);
@@ -145,6 +148,8 @@ export function SettingsPanel() {
       followSymlinks: followLinks(),
       defaultMode: defaultMode(),
       defaultView: defaultView(),
+      terminalShell: terminalShell(),
+      terminalShellPath: terminalShellPath().trim(),
     };
     saveSettings(next);
   };
@@ -190,6 +195,7 @@ export function SettingsPanel() {
           <View class="flex-1" />
           <View class="flex-row items-center gap-0.5 rounded-md bg-muted p-0.5">
             <Tab active={tab() === "search"} label="搜索" onPress={() => tab.set("search")} />
+            <Tab testID="settings-tab-terminal" active={tab() === "terminal"} label="终端" onPress={() => tab.set("terminal")} />
             <Tab active={tab() === "admin"} label="管理员" onPress={() => tab.set("admin")} />
             <Tab active={tab() === "menus"} label="右键菜单" onPress={() => tab.set("menus")} />
           </View>
@@ -331,6 +337,79 @@ export function SettingsPanel() {
                 value={followLinks}
                 onChange={(v) => followLinks.set(v)}
               />
+            </View>
+          ) : null}
+
+          {tab() === "terminal" ? (
+            <View class="gap-2 pr-1">
+              <View class="gap-1.5 rounded-lg border border-border bg-muted/30 p-2">
+                <Text class="text-[11px] font-medium text-foreground">内置终端使用的 Shell</Text>
+                <View class="flex-row items-center gap-1.5">
+                  <Text class="text-[10px] text-muted-foreground">启动方式</Text>
+                  <View class="flex-row items-center gap-0.5 rounded-md bg-muted p-0.5">
+                    <Tab testID="settings-shell-auto" active={terminalShell() === "auto"} label="自动" onPress={() => terminalShell.set("auto")} />
+                    <Tab testID="settings-shell-pwsh7" active={terminalShell() === "pwsh7"} label="PowerShell 7" onPress={() => terminalShell.set("pwsh7")} />
+                    <Tab testID="settings-shell-ps" active={terminalShell() === "powershell"} label="PowerShell" onPress={() => terminalShell.set("powershell")} />
+                    <Tab testID="settings-shell-cmd" active={terminalShell() === "cmd"} label="cmd" onPress={() => terminalShell.set("cmd")} />
+                    <Tab testID="settings-shell-custom" active={terminalShell() === "custom"} label="自定义" onPress={() => terminalShell.set("custom")} />
+                  </View>
+                </View>
+                <Text class="text-[10px] leading-relaxed text-muted-foreground">
+                  {terminalShell() === "auto"
+                    ? "自动：优先使用本机最新版的 PowerShell 7（pwsh.exe），找不到再退回 Windows PowerShell，最后用 cmd。"
+                    : terminalShell() === "pwsh7"
+                      ? "固定 PowerShell 7：本机找不到时会按 PowerShell 7 → Windows PowerShell → cmd 的顺序回退。"
+                      : terminalShell() === "powershell"
+                        ? "固定 Windows PowerShell（5.1）：找不到时回退到 PowerShell 7 或 cmd。"
+                        : terminalShell() === "cmd"
+                          ? "固定使用 cmd.exe，不启动 PowerShell。"
+                          : "自己指定可执行文件的完整路径；路径无效时按默认顺序回退。"}
+                </Text>
+              </View>
+
+              {terminalShell() === "custom" ? (
+                <Field
+                  label="可执行文件完整路径"
+                  hint="例如 C:\\Program Files\\PowerShell\\7\\pwsh.exe；文件不存在时自动回退"
+                >
+                  <Input
+                    class={INPUT}
+                    value={terminalShellPath()}
+                    onChange={(e) => terminalShellPath.set(e.value)}
+                    placeholder="C:\\tools\\shell.exe"
+                  />
+                </Field>
+              ) : null}
+
+              <View class="gap-1.5 rounded-lg border border-border bg-muted/30 p-2">
+                <Text class="text-[11px] font-medium text-foreground">探测结果</Text>
+                <StatusLine
+                  ok={!!tools()?.pwsh7.available}
+                  text={
+                    tools()?.pwsh7.available
+                      ? `PowerShell ${tools()!.pwsh7.version} — ${shortPath(tools()!.pwsh7.path, 40)}`
+                      : tools()?.pwsh7.note ?? "正在检测…"
+                  }
+                />
+                <View class="flex-row items-center gap-1.5" style={{ minWidth: 0 }}>
+                  <Text class="shrink-0 text-[10px] text-muted-foreground">当前选用</Text>
+                  <Text class="shrink-0 text-[11px] font-medium text-foreground">
+                    {tools()?.shell.name ?? "—"}
+                  </Text>
+                  <Text
+                    tooltip={tools()?.shell.path ?? ""}
+                    class="text-[10px] text-muted-foreground truncate"
+                  >
+                    {shortPath(tools()?.shell.path ?? "", 40)}
+                  </Text>
+                </View>
+                <Text class="text-[10px] leading-relaxed text-muted-foreground">
+                  {tools()?.shell.note ?? ""}
+                </Text>
+                <Text class="text-[10px] leading-relaxed text-muted-foreground">
+                  改完保存后，已打开的终端标签需点「重启」才会用新的 shell。
+                </Text>
+              </View>
             </View>
           ) : null}
 

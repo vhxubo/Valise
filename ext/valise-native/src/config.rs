@@ -164,6 +164,7 @@ pub fn add_folders_at(
         cfg.groups[target_index].folders.push(FolderEntry {
             id: paths::new_id("f"),
             name: paths::name_of(&path),
+            alias: String::new(),
             path: path.clone(),
             added_at: now_secs(),
             exists: true,
@@ -240,6 +241,7 @@ pub fn add_repos(nodes: Vec<RepoNode>, group_id: &str) -> Result<AddOutcome, Str
             } else {
                 node.name
             },
+            alias: String::new(),
             path: path.clone(),
             added_at: now_secs(),
             exists: true,
@@ -297,6 +299,36 @@ pub fn rename_folder(folder_id: &str, name: &str) -> Result<Config, String> {
     })
 }
 
+/// 设置固定文件夹的侧栏别名（传空字符串清除）。只改展示别名，不动原名 / 磁盘。
+pub fn set_folder_alias(folder_id: &str, alias: &str) -> Result<Config, String> {
+    set_folder_alias_at(&config_path(), folder_id, alias)
+}
+
+/// 同 [`set_folder_alias`]，但读写指定的配置文件（便于测试）。
+pub fn set_folder_alias_at(
+    path: &Path,
+    folder_id: &str,
+    alias: &str,
+) -> Result<Config, String> {
+    let alias = alias.trim();
+    let mut cfg = load_from(path)?;
+    let mut found = false;
+    for g in &mut cfg.groups {
+        for f in &mut g.folders {
+            if f.id == folder_id {
+                f.alias = alias.to_string();
+                found = true;
+            }
+        }
+    }
+    if !found {
+        return Err("找不到该文件夹".into());
+    }
+    refresh(&mut cfg);
+    save_to(path, &cfg)?;
+    Ok(cfg)
+}
+
 /// 把固定文件夹移动到另一个分组。
 pub fn move_folder(folder_id: &str, group_id: &str) -> Result<Config, String> {
     mutate(|cfg| {
@@ -325,6 +357,51 @@ pub fn move_folder(folder_id: &str, group_id: &str) -> Result<Config, String> {
         target.folders.push(entry);
         Ok(())
     })
+}
+
+/// 调整一个分组内固定文件夹的展示顺序。
+///
+/// `folder_ids` 必须恰好包含该组当前所有文件夹 id（各一次），避免排序接口顺带
+/// 增删文件夹；顺序即新的展示顺序，随即落盘。
+pub fn reorder_folders(group_id: &str, folder_ids: Vec<String>) -> Result<Config, String> {
+    reorder_folders_at(&config_path(), group_id, folder_ids)
+}
+
+/// 同 [`reorder_folders`]，但读写指定的配置文件（便于测试）。
+pub fn reorder_folders_at(
+    path: &Path,
+    group_id: &str,
+    folder_ids: Vec<String>,
+) -> Result<Config, String> {
+    let mut cfg = load_from(path)?;
+    {
+        let group = cfg
+            .groups
+            .iter_mut()
+            .find(|g| g.id == group_id)
+            .ok_or_else(|| "找不到该分组".to_string())?;
+        if folder_ids.len() != group.folders.len() {
+            return Err("文件夹数量不匹配".into());
+        }
+        let mut seen = std::collections::HashSet::new();
+        for id in &folder_ids {
+            if !seen.insert(id) {
+                return Err("文件夹 id 重复".into());
+            }
+            if !group.folders.iter().any(|f| &f.id == id) {
+                return Err("文件夹不属于该分组".into());
+            }
+        }
+        group.folders.sort_by_key(|f| {
+            folder_ids
+                .iter()
+                .position(|id| id == &f.id)
+                .unwrap_or(usize::MAX)
+        });
+    }
+    refresh(&mut cfg);
+    save_to(path, &cfg)?;
+    Ok(cfg)
 }
 
 /// 新建分组。
@@ -545,6 +622,41 @@ mod tests {
     }
 
     #[test]
+    fn folder_alias_persists_and_can_be_cleared() {
+        let base = std::env::temp_dir().join(format!(
+            "valise-alias-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_nanos())
+                .unwrap_or(0)
+        ));
+        let dir = base.join("demo");
+        std::fs::create_dir_all(&dir).unwrap();
+        let cfg_path = base.join("config.json");
+        add_folders_at(&cfg_path, vec![dir.to_string_lossy().to_string()], "default")
+            .expect("绑定成功");
+        let id = load_from(&cfg_path).unwrap().groups[0].folders[0]
+            .id
+            .clone();
+
+        let cfg = set_folder_alias_at(&cfg_path, &id, "  核心库  ").expect("设置别名成功");
+        let folder = &cfg.groups[0].folders[0];
+        assert_eq!(folder.alias, "核心库");
+        assert_eq!(folder.name, "demo");
+        let reread = load_from(&cfg_path).unwrap();
+        assert_eq!(reread.groups[0].folders[0].alias, "核心库");
+
+        let cleared = set_folder_alias_at(&cfg_path, &id, "  ").expect("清除别名成功");
+        assert_eq!(cleared.groups[0].folders[0].alias, "");
+        let reread = load_from(&cfg_path).unwrap();
+        assert_eq!(reread.groups[0].folders[0].alias, "");
+
+        assert!(set_folder_alias_at(&cfg_path, "missing", "x").is_err());
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
     fn collect_roots_filters_by_group() {
         let mut cfg = Config::default();
         cfg.groups.push(Group {
@@ -553,6 +665,7 @@ mod tests {
             folders: vec![FolderEntry {
                 id: "f2".into(),
                 name: "scripts".into(),
+                alias: String::new(),
                 path: std::env::temp_dir().to_string_lossy().to_string(),
                 added_at: 0,
                 exists: true,
@@ -573,6 +686,7 @@ mod tests {
         let fe = |id: &str, name: &str, path: &str| FolderEntry {
             id: id.into(),
             name: name.into(),
+            alias: String::new(),
             path: path.into(),
             added_at: 0,
             exists: true,
@@ -609,6 +723,7 @@ mod tests {
         let fe = |id: &str, name: &str, path: &str| FolderEntry {
             id: id.into(),
             name: name.into(),
+            alias: String::new(),
             path: path.into(),
             added_at: 0,
             exists: true,
@@ -629,5 +744,71 @@ mod tests {
         assert!(roots.iter().any(|r| r.folder_name == "api"));
         // 只是名字前缀相同、并不在目录内的兄弟目录必须保留。
         assert!(roots.iter().any(|r| r.folder_name == "sibling"));
+    }
+
+    #[test]
+    fn reorder_folders_persists_new_order_and_rejects_bad_input() {
+        let base = std::env::temp_dir().join(format!(
+            "valise-reorder-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_nanos())
+                .unwrap_or(0)
+        ));
+        let dirs: Vec<PathBuf> = ["a", "b", "c"].iter().map(|n| base.join(n)).collect();
+        for d in &dirs {
+            std::fs::create_dir_all(d).unwrap();
+        }
+        let cfg_path = base.join("config.json");
+        let s = |p: &PathBuf| p.to_string_lossy().to_string();
+        add_folders_at(
+            &cfg_path,
+            dirs.iter().map(s).collect(),
+            "default",
+        )
+        .expect("绑定成功");
+
+        let ids: Vec<String> = load_from(&cfg_path).unwrap().groups[0]
+            .folders
+            .iter()
+            .map(|f| f.id.clone())
+            .collect();
+        assert_eq!(ids.len(), 3);
+
+        // 新顺序：c → a → b，并立即落盘。
+        let wanted = vec![ids[2].clone(), ids[0].clone(), ids[1].clone()];
+        let cfg = reorder_folders_at(&cfg_path, "default", wanted.clone()).expect("排序成功");
+        let actual: Vec<String> = cfg.groups[0].folders.iter().map(|f| f.id.clone()).collect();
+        assert_eq!(actual, wanted);
+        let reread: Vec<String> = load_from(&cfg_path).unwrap().groups[0]
+            .folders
+            .iter()
+            .map(|f| f.id.clone())
+            .collect();
+        assert_eq!(reread, wanted);
+
+        // 数量不符 / 重复 id / 不属于该组的 id 全部拒绝，且不改动配置。
+        assert!(reorder_folders_at(&cfg_path, "default", vec![ids[0].clone()]).is_err());
+        assert!(reorder_folders_at(
+            &cfg_path,
+            "default",
+            vec![ids[0].clone(), ids[0].clone(), ids[1].clone()]
+        )
+        .is_err());
+        assert!(reorder_folders_at(
+            &cfg_path,
+            "default",
+            vec!["gone".into(), ids[0].clone(), ids[1].clone()]
+        )
+        .is_err());
+        let unchanged: Vec<String> = load_from(&cfg_path).unwrap().groups[0]
+            .folders
+            .iter()
+            .map(|f| f.id.clone())
+            .collect();
+        assert_eq!(unchanged, wanted);
+
+        let _ = std::fs::remove_dir_all(&base);
     }
 }

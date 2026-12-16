@@ -3,6 +3,7 @@
 import { Image, colorScheme } from "nsh";
 
 import { ICON_ASSETS } from "../file-icons/iconAssets";
+import groupIcon from "../file-icons/icons/group.svg";
 import { zoom } from "../store";
 import { fileIconKey, folderIconKey } from "../file-icons/resolve";
 
@@ -22,12 +23,30 @@ export function FileIcon(props: { name: () => string; size?: number }) {
   );
 }
 
+/** 分组图标：侧栏分组行的行首，用叠放的两个文件夹表示一组固定文件夹。 */
+export function GroupIcon(props: { size?: number; testID?: string }) {
+  const base = props.size ?? 15;
+  return (
+    <Image
+      testID={props.testID}
+      src={groupIcon}
+      style={{ width: base * zoom(), height: base * zoom(), objectFit: "contain" }}
+    />
+  );
+}
+
 /** 文件夹图标：树状视图的根 / 目录行，展开与收起用不同图标。 */
-export function FolderIcon(props: { kind: "root" | "dir"; expanded: () => boolean; size?: number }) {
+export function FolderIcon(props: {
+  kind: "root" | "dir";
+  expanded: () => boolean;
+  size?: number;
+  testID?: string;
+}) {
   const src = () => assetFor(folderIconKey(props.kind, props.expanded()));
   const base = props.size ?? 15;
   return (
     <Image
+      testID={props.testID}
       src={src()}
       style={{ width: base * zoom(), height: base * zoom(), objectFit: "contain" }}
     />

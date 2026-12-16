@@ -47,17 +47,26 @@ test("选中文件夹后只搜索选中的文件夹", async () => {
   await findCargo(app);
   expect(app.texts().join("\n")).toContain("Cargo.toml");
 
-  // 单击「src」文件夹：普通点击排他选中，范围标签随之变化。
+  // 单击「src」文件夹：普通点击只排他选中作为范围，不自动进入预览。
   await app.press("id:folder-src");
   await app.waitUntil(() => app.texts().join("\n").includes("选中文件夹：src"), { timeout: 8000 });
+  expect(app.shows("id:browse-pane")).toBe(false);
+  expect(app.shows("id:result-Cargo.toml")).toBe(true);
 
-  // src 下没有 Cargo.toml，再搜不应命中它。
-  await app.press("id:search-button");
-  await app.waitUntil(() => !app.texts().join("\n").includes("Cargo.toml"), { timeout: 20000 });
+  // 双击（500ms 内连按两次）打开右侧的文件夹预览，而不是拉起外部编辑器。
+  await app.wait(600);
+  await app.press("id:folder-src");
+  await app.press("id:folder-src");
+  await app.waitUntil(() => app.shows("id:browse-pane"), { timeout: 8000 });
+  expect(app.texts().join("\n")).toContain("选中文件夹：src");
 
-  // 清空选择，回到按组搜索。
+  // 清空选择，回到按生效分组搜索。
   await app.press("清空选择");
-  await app.waitUntil(() => app.texts().join("\n").includes("范围：全部组"), { timeout: 8000 });
+  await app.waitUntil(() => app.texts().join("\n").includes("范围：生效分组（全部）"), { timeout: 8000 });
+  await app.waitUntil(() => !app.shows("id:browse-pane"), { timeout: 8000 });
+
+  // src 下没有 Cargo.toml，按生效分组重新搜应命中它。
+  await app.type("id:search-input", "Cargo");
   await app.press("id:search-button");
   await app.waitUntil(() => app.texts().join("\n").includes("Cargo.toml"), { timeout: 20000 });
 });

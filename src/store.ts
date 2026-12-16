@@ -1,11 +1,12 @@
 /** UI 状态与动作：所有对 Rust 的调用都从这里出发，组件只读信号、调动作。 */
 
-import { Storage, computed, signal } from "nsh";
+import { Clipboard, Storage, computed, signal } from "nsh";
 import { Valise } from "valise-native";
 import type {
   AddOutcome,
   Config,
   CustomMenu,
+  DirEntry,
   FilePreview,
   FileSearchResult,
   FolderEntry,
@@ -17,7 +18,9 @@ import type {
   VcsChange,
   VcsDiffResult,
   VcsHistoryResult,
+  VcsRepoInfo,
   VcsStatusResult,
+  ZipProgress,
 } from "valise-native";
 
 import {
@@ -29,10 +32,19 @@ import {
   type Row,
   type SearchTreeRow,
 } from "./results";
-import { errText, treePrefixes } from "./ui";
+import {
+  errText,
+  extOf,
+  fileNameOf,
+  parentPath,
+  treePrefixes,
+  validateFileName,
+  zipTimeStamp,
+} from "./ui";
 import {
   accumulateWheel,
   clampZoom,
+  claimImageWheel,
   stepZoom as stepZoomValue,
   zoomPercent,
   DEFAULT_ZOOM,
@@ -44,8 +56,10 @@ import {
   diffStats,
   filterChanges,
   filterCommits,
+  isGitStaged,
   parseDiffLines,
   statusSummary,
+  type VcsRowMenuItem,
 } from "./vcs";
 
 export type SearchMode = "files" | "text" | "vcs";
@@ -64,7 +78,10 @@ export interface Notice {
 export interface DialogState {
   title: string;
   body: string;
-  tone: "info" | "error";
+  tone: "info" | "error" | "warning";
+  /** 给定时渲染「取消 + 确认」双按钮；不给则只有「知道了」。 */
+  confirmLabel?: string;
+  onConfirm?: () => void;
 }
 
 export interface PromptState {
@@ -128,13 +145,39 @@ export const dialog = signal<DialogState | null>(null);
 export const prompt = signal<PromptState | null>(null);
 export const picker = signal<PickerState | null>(null);
 export const repoPick = signal<RepoPickState | null>(null);
+/** 当前压缩任务进度；`null` 表示没有进行中的压缩。按字段比较，轮询拿到相同进度时不触发重绘。 */
+export const zipProgress = signal<ZipProgress | null>(null, {
+  equals: (a, b) =>
+    a === b ||
+    (a !== null &&
+      b !== null &&
+      a.jobId === b.jobId &&
+      a.phase === b.phase &&
+      a.done === b.done &&
+      a.total === b.total &&
+      a.current === b.current &&
+      a.message === b.message &&
+      a.ok === b.ok),
+});
+/** 只有出现 / 收起才变化；避免进度数值更新时重建弹窗、重播进场动画。 */
+export const zipProgressOpen = computed(() => zipProgress() !== null);
 /** 层级选择弹窗里被勾选的节点 id（扁平集合）。与 `repoPick` 分开，避免勾选时重建弹窗。 */
 export const repoChecked = signal<string[]>([]);
 /** 层级选择弹窗里被展开的节点 id（默认全展开，只影响展示不影响勾选）。 */
 export const repoExpanded = signal<string[]>([]);
 export const fileResult = signal<FileSearchResult | null>(null);
 export const textResult = signal<TextSearchResult | null>(null);
+/**
+ * 文件名 / 文本模式下左栏当前是否展示搜索结果。
+ * false 时左栏展示当前文件夹的目录条目（浏览态），没有浏览目录则显示空态。
+ */
+export const searchActive = signal(false);
 // ---- 变更模式（git / svn）状态 ----
+/**
+ * 用户显式点击「全部文件夹 / 查看全部变更」后才为 true；默认不选中任何文件夹，
+ * 搜索模式按生效分组、变更模式停在空态引导。
+ */
+export const allFoldersSelected = signal(false);
 export const vcsTab = signal<VcsTab>("worktree");
 /** 历史页最多取多少次提交（10 / 30 / 100）。 */
 export const vcsHistoryLimit = signal(30);
@@ -156,7 +199,12 @@ export const collapsed = signal<Record<string, boolean>>({});
 /** 左侧栏分组的折叠状态（按分组 id，缺省为展开）。纯界面态，不落盘。 */
 export const collapsedGroups = signal<Record<string, boolean>>({});
 export const dragGroup = signal<string | null>(null);
-export const dragBind = signal(false);
+/** 组内拖拽排序：正在拖的文件夹 id（文件夹 id 全局唯一）。 */
+export const dragFolderId = signal<string | null>(null);
+/** 组内拖拽排序：拖动所属的分组 id；落点信号只对这一组有效。 */
+export const dragGroupId = signal<string | null>(null);
+/** 组内拖拽落点：在移除被拖文件夹后的数组里的插入下标；null 表示没有落点。 */
+export const dropFolderIndex = signal<number | null>(null);
 export const showSettings = signal(false);
 export const showHelp = signal(false);
 
@@ -191,6 +239,13 @@ export const zoom = signal(DEFAULT_ZOOM);
 /** 缩放展示文本（标题栏百分比按钮用）。 */
 export const zoomLabel = () => zoomPercent(zoom());
 
+/**
+ * Markdown 文件预览视图：`rendered` 渲染排版，`source` 看原始文本。
+ * 作为偏好记入 Storage，切换文件与重启后都保留用户选择。
+ */
+export type MarkdownViewMode = "rendered" | "source";
+export const markdownViewMode = signal<MarkdownViewMode>("rendered");
+
 let uiPrefsLoaded = false;
 
 function clampSidebarWidth(width: number): number {
@@ -217,6 +272,7 @@ function saveUiPrefs() {
     previewWidth: previewWidth(),
     vcsDiffWidth: vcsDiffWidth(),
     zoom: zoom(),
+    markdownViewMode: markdownViewMode(),
   });
   void Storage.setItem(UI_PREFS_KEY, payload).catch(() => {});
 }
@@ -231,12 +287,16 @@ async function loadUiPrefs() {
         previewWidth?: unknown;
         vcsDiffWidth?: unknown;
         zoom?: unknown;
+        markdownViewMode?: unknown;
       };
       if (typeof saved.sidebarOpen === "boolean") sidebarOpen.set(saved.sidebarOpen);
       if (typeof saved.sidebarWidth === "number") sidebarWidth.set(clampSidebarWidth(saved.sidebarWidth));
       if (typeof saved.previewWidth === "number") previewWidth.set(clampPreviewWidth(saved.previewWidth));
       if (typeof saved.vcsDiffWidth === "number") vcsDiffWidth.set(clampVcsDiffWidth(saved.vcsDiffWidth));
       if (typeof saved.zoom === "number") zoom.set(clampZoom(saved.zoom));
+      if (saved.markdownViewMode === "rendered" || saved.markdownViewMode === "source") {
+        markdownViewMode.set(saved.markdownViewMode);
+      }
     }
   } catch {
     // 存储不可用或内容损坏时退回默认布局，不影响启动。
@@ -369,14 +429,21 @@ export const scopeLabel = computed(() => {
     }
     return `选中 ${picked.length} 个文件夹`;
   }
+  if (allFoldersSelected()) return "全部文件夹";
+  if (mode() === "vcs") return "未选择文件夹";
   const cfg = config();
   if (!cfg) return "";
   const names = cfg.groups
     .filter((g) => cfg.activeGroups.includes(g.id))
     .map((g) => g.name);
-  if (names.length === cfg.groups.length) return "全部组";
-  return names.join("、") || "未选择";
+  if (names.length === cfg.groups.length) return "生效分组（全部）";
+  return `生效分组（${names.join("、") || "未选择"}）`;
 });
+
+/** 变更模式当前是否有可查询的范围（选中了文件夹，或用户显式点了查看全部）。 */
+export const vcsScopeReady = computed(
+  () => selectedFolderIds().length > 0 || allFoldersSelected(),
+);
 
 /** 所有文件夹按界面顺序铺平（跨分组），用于 Shift 连选。 */
 function allFolderIds(): string[] {
@@ -387,46 +454,94 @@ function allFolderIds(): string[] {
 
 /**
  * 点击一个文件夹更新选择。
- * - 普通点击：只选它（再点一次取消）；
+ * - 普通点击：只选它（**不再反选**；取消请走「全部文件夹」或清空选择）；
  * - Ctrl：加入 / 移出，实现多选；
  * - Shift：连选到锚点之间的一段（跨分组按界面顺序）。
+ * 变更模式下任何范围变化都会按当前范围刷新；搜索模式下范围变化会退出文件夹浏览态。
  */
 export function selectFolder(folderId: string, control: boolean, shift: boolean) {
   const current = selectedFolderIds();
+  let next: string[] | null = null;
   if (shift && selectionAnchor()) {
     const ids = allFolderIds();
     const a = ids.indexOf(selectionAnchor()!);
     const b = ids.indexOf(folderId);
     if (a >= 0 && b >= 0) {
-      const lo = Math.min(a, b);
-      const hi = Math.max(a, b);
-      selectedFolderIds.set(ids.slice(lo, hi + 1));
-      return;
+      next = ids.slice(Math.min(a, b), Math.max(a, b) + 1);
     }
   }
-  if (control) {
-    const next = current.includes(folderId)
-      ? current.filter((id) => id !== folderId)
-      : [...current, folderId];
-    selectedFolderIds.set(next);
-    selectionAnchor.set(folderId);
-    reloadVcsIfActive();
-    return;
+  if (next === null) {
+    if (control) {
+      next = current.includes(folderId)
+        ? current.filter((id) => id !== folderId)
+        : [...current, folderId];
+    } else {
+      next = [folderId];
+    }
   }
-  selectedFolderIds.set(current.length === 1 && current[0] === folderId ? [] : [folderId]);
+  selectedFolderIds.set(next);
   selectionAnchor.set(folderId);
-  reloadVcsIfActive();
+  allFoldersSelected.set(false);
+  if (mode() === "vcs") {
+    loadVcs();
+  } else {
+    // 范围变化后退出文件夹浏览态（预览文件夹由双击显式打开）。
+    exitBrowseState();
+  }
 }
 
-/** 变更模式下切换搜索范围后自动刷新。 */
+/**
+ * 整组选中 / 取消：右键菜单或 Ctrl + 点击组名选中该组全部文件夹（已全选则整组取消）。
+ * 不影响其它分组已选中的文件夹，因此可以连续点多个分组实现「多组选中」。
+ */
+export function toggleGroupFolders(groupId: string) {
+  const cfg = config();
+  const group = cfg?.groups.find((g) => g.id === groupId);
+  if (!group || group.folders.length === 0) return;
+  const ids = group.folders.map((f) => f.id);
+  const current = selectedFolderIds();
+  const allIn = ids.every((id) => current.includes(id));
+  const next = allIn
+    ? current.filter((id) => !ids.includes(id))
+    : [...current, ...ids.filter((id) => !current.includes(id))];
+  selectedFolderIds.set(next);
+  selectionAnchor.set(ids[0] ?? null);
+  allFoldersSelected.set(false);
+  if (mode() === "vcs") {
+    if (next.length > 0) loadVcs();
+    else resetVcsScope();
+  } else {
+    exitBrowseState();
+  }
+}
+
+/** 范围 / 分组配置变化后刷新当前正在展示的列表（变更、搜索结果或浏览目录）。 */
 function reloadVcsIfActive() {
   if (mode() === "vcs") loadVcs();
+  else void refreshFileLists();
+}
+
+/** 显式选中「全部文件夹」：变更模式触发全量加载；搜索模式按全部文件夹搜索。 */
+export function selectAllFolders() {
+  selectionAnchor.set(null);
+  selectedFolderIds.set([]);
+  allFoldersSelected.set(true);
+  if (mode() === "vcs") {
+    loadVcs();
+    return;
+  }
+  exitBrowseState();
 }
 
 export function clearFolderSelection() {
   selectedFolderIds.set([]);
   selectionAnchor.set(null);
-  reloadVcsIfActive();
+  allFoldersSelected.set(false);
+  if (mode() === "vcs") {
+    resetVcsScope();
+  } else {
+    exitBrowseState();
+  }
 }
 
 // ---- 结果列表多选 ---------------------------------------------------------
@@ -500,7 +615,32 @@ export function clearRowSelection() {
   closePreview();
 }
 
-// ---- 文件预览（单击结果行右侧展示） ----------------------------------------
+// ---- 文件预览（右栏单栏）与文件夹浏览（左栏浏览态） --------------------------
+
+/** 视为 Markdown 的后缀：这些文本预览可渲染排版（其余走纯文本只读编辑器）。 */
+const MARKDOWN_EXTS = new Set([
+  "md",
+  "markdown",
+  "mdown",
+  "mdwn",
+  "mdtxt",
+  "mdtext",
+  "mkd",
+  "mkdn",
+  "mdx",
+]);
+
+/** 预览结果是否为可渲染的 Markdown 文本。 */
+export function isMarkdownPreview(data: FilePreview | null): boolean {
+  return !!data && data.kind === "text" && MARKDOWN_EXTS.has(data.ext.toLowerCase());
+}
+
+/** 切换 Markdown 预览的渲染 / 源码视图并写入偏好。 */
+export function setMarkdownViewMode(next: MarkdownViewMode) {
+  if (markdownViewMode() === next) return;
+  markdownViewMode.set(next);
+  saveUiPrefs();
+}
 
 /** 右侧预览的目标：路径 + 文件名 + 文本搜索命中的行号（文件名模式为 0）。 */
 export interface PreviewTarget {
@@ -510,12 +650,59 @@ export interface PreviewTarget {
   line: number;
 }
 
-/** 当前预览的文件（空表示未打开预览，结果列表占满整个区域）。 */
+/** 当前预览的文件（空表示未打开预览，左栏占满整个区域）。 */
 export const previewTarget = signal<PreviewTarget | null>(null);
 /** 当前预览的读取结果。 */
 export const previewData = signal<FilePreview | null>(null);
 export const previewLoading = signal(false);
 let previewRequestSeq = 0;
+
+// 浏览态：左栏当前目录的路径 / 条目 / 加载态（与搜索结果共用左栏容器）。
+export const browseDirPath = signal("");
+export const browseDirData = signal<FilePreview | null>(null);
+export const browseDirLoading = signal(false);
+let browseSeq = 0;
+
+// 浏览态：右栏当前选中子目录的条目（左栏展示当前级，右栏展示下级）。
+export const browseChildData = signal<FilePreview | null>(null);
+export const browseChildLoading = signal(false);
+let browseChildSeq = 0;
+
+/**
+ * 左栏中被选中的条目路径（空表示没有选中）。
+ * 阶梯式下钻时右栏整份内容移到左栏，这个信号保留「刚点中的那一项」的高亮，
+ * 让左栏始终指着右栏正在展示的下级来源。
+ */
+export const browseDirSelected = signal("");
+
+function clearBrowseChild() {
+  browseChildSeq += 1;
+  browseChildData.set(null);
+  browseChildLoading.set(false);
+}
+
+/** 图片预览的缩放比例（与整页缩放解耦）。 */
+export const imageZoom = signal(1);
+export const IMAGE_ZOOM_MIN = 0.25;
+export const IMAGE_ZOOM_MAX = 8;
+let imageWheelZoom: WheelAccumulator = { rest: 0, steps: 0 };
+
+function resetImageZoom() {
+  imageWheelZoom = { rest: 0, steps: 0 };
+  if (imageZoom() !== 1) imageZoom.set(1);
+}
+
+/** 图片模式下 Ctrl+滚轮：只缩放图片，并声明本次事件不触发整页缩放。 */
+export function imageZoomFromWheel(deltaY: number, deltaMode: "points" | "lines") {
+  claimImageWheel();
+  imageWheelZoom = accumulateWheel(imageWheelZoom.rest, deltaY, deltaMode);
+  if (imageWheelZoom.steps === 0) return;
+  const next = imageZoom() * Math.pow(1.15, imageWheelZoom.steps);
+  const clamped = Math.min(IMAGE_ZOOM_MAX, Math.max(IMAGE_ZOOM_MIN, next));
+  imageZoom.set(Math.round(clamped * 100) / 100);
+}
+
+export const imageZoomLabel = computed(() => `${Math.round(imageZoom() * 100)}%`);
 
 /** 关闭右侧预览并丢弃尚未返回的读取结果。 */
 export function closePreview() {
@@ -523,32 +710,32 @@ export function closePreview() {
   previewTarget.set(null);
   previewData.set(null);
   previewLoading.set(false);
+  resetImageZoom();
 }
 
 /**
- * 单击结果行：立即展开右侧预览并异步读取文件内容。
+ * 读取任意路径的文件预览并替换当前右栏目标（结果行 / 目录条目共用）。
  * 用请求序号丢弃过期响应——快速连续点不同文件时，先发出的读取不会覆盖后点的结果。
  */
-export async function previewRow(row: Row) {
+export async function loadPreviewAt(path: string, line = 0) {
   const seq = ++previewRequestSeq;
-  previewTarget.set({
-    path: row.path,
-    name: row.name,
-    ext: row.ext,
-    line: row.kind === "text" ? row.line : 0,
-  });
+  const name = fileNameOf(path);
+  const ext = extOf(name);
+  clearBrowseChild();
+  previewTarget.set({ path, name, ext, line });
   previewData.set(null);
   previewLoading.set(true);
+  resetImageZoom();
   try {
-    const r = await Valise.previewFile(row.path);
+    const r = await Valise.previewFile(path);
     if (seq !== previewRequestSeq) return;
     previewData.set(r);
   } catch (e) {
     if (seq !== previewRequestSeq) return;
     previewData.set({
-      path: row.path,
-      name: row.name,
-      ext: row.ext,
+      path,
+      name,
+      ext,
       size: 0,
       modified: 0,
       kind: "missing",
@@ -558,10 +745,353 @@ export async function previewRow(row: Row) {
       lines: 0,
       dataUrl: "",
       message: errText(e),
+      entries: [],
     });
   } finally {
     if (seq === previewRequestSeq) previewLoading.set(false);
   }
+}
+
+/** 单击结果行：右侧单栏预览文件内容。 */
+export async function previewRow(row: Row) {
+  await loadPreviewAt(row.path, row.kind === "text" ? row.line : 0);
+}
+
+// ---- 文件夹浏览（左栏浏览态：目录条目） --------------------------------------
+
+/** 读取目录条目并作为左栏浏览态展示；同时收起右栏的子目录 / 预览。 */
+async function loadBrowseDir(path: string) {
+  const seq = ++browseSeq;
+  browseDirPath.set(path);
+  browseDirData.set(null);
+  browseDirSelected.set("");
+  browseDirLoading.set(true);
+  clearBrowseChild();
+  closePreview();
+  try {
+    const r = await Valise.previewFile(path);
+    if (seq !== browseSeq) return;
+    browseDirData.set(r);
+  } catch (e) {
+    if (seq !== browseSeq) return;
+    browseDirData.set({
+      path,
+      name: fileNameOf(path),
+      ext: "",
+      size: 0,
+      modified: 0,
+      kind: "missing",
+      language: "",
+      text: "",
+      truncated: false,
+      lines: 0,
+      dataUrl: "",
+      message: errText(e),
+      entries: [],
+    });
+  } finally {
+    if (seq === browseSeq) browseDirLoading.set(false);
+  }
+}
+
+/** 退出文件夹浏览态（清空当前目录 / 子目录与右栏预览，不动搜索结果）。 */
+function exitBrowseState() {
+  browseSeq += 1;
+  browseDirPath.set("");
+  browseDirData.set(null);
+  browseDirSelected.set("");
+  browseDirLoading.set(false);
+  clearBrowseChild();
+  closePreview();
+}
+
+/**
+ * 从侧栏固定文件夹进入文件夹浏览：设为搜索范围、清空搜索态、左栏加载该目录条目。
+ * 变更模式下会先切到文件名模式。
+ */
+export async function openFolderBrowse(folderId: string, path: string) {
+  selectedFolderIds.set([folderId]);
+  selectionAnchor.set(folderId);
+  allFoldersSelected.set(false);
+  if (mode() === "vcs") {
+    // switchMode 会按「单选文件夹」自动进入该文件夹的浏览态。
+    switchMode("files");
+    return;
+  }
+  query.set("");
+  searchSeq += 1;
+  loading.set(false);
+  searchActive.set(false);
+  fileResult.set(null);
+  textResult.set(null);
+  collapsed.set({});
+  treeCollapsed.set({});
+  clearRowSelection();
+  await loadBrowseDir(path);
+}
+
+/** 浏览态左栏单击条目：目录 → 选中该行并在右栏展示下级；文件 → 选中该行并预览。 */
+export async function browseDirEntry(entry: DirEntry) {
+  browseDirSelected.set(entry.path);
+  if (entry.isDir) {
+    await loadBrowseChild(entry);
+    return;
+  }
+  await loadPreviewAt(entry.path, 0);
+}
+
+/** 在右栏读取并展示一个子目录的内容（左栏保持当前级不变）。 */
+export async function loadBrowseChild(entry: DirEntry) {
+  const seq = ++browseChildSeq;
+  const path = entry.path;
+  browseChildData.set(null);
+  browseChildLoading.set(true);
+  closePreview();
+  try {
+    const r = await Valise.previewFile(path);
+    if (seq !== browseChildSeq) return;
+    browseChildData.set(r);
+  } catch (e) {
+    if (seq !== browseChildSeq) return;
+    browseChildData.set({
+      path,
+      name: entry.name,
+      ext: "",
+      size: 0,
+      modified: 0,
+      kind: "missing",
+      language: "",
+      text: "",
+      truncated: false,
+      lines: 0,
+      dataUrl: "",
+      message: errText(e),
+      entries: [],
+    });
+  } finally {
+    if (seq === browseChildSeq) browseChildLoading.set(false);
+  }
+}
+
+/**
+ * 浏览态右栏子目录列表单击条目：
+ * 文件 → 右栏切为文件预览；
+ * 目录 → 阶梯式下钻：右栏这一级整份搬到左栏（保留已加载结果，不重新读取），
+ * 左栏高亮刚点中的目录，右栏改为读取它的下级。
+ */
+export async function browseChildEntry(entry: DirEntry) {
+  if (entry.isDir) {
+    const parent = browseChildData();
+    browseSeq += 1; // 丢弃可能还在进行中的左栏读取，避免旧结果回填。
+    browseDirLoading.set(false);
+    browseDirPath.set(parent?.path ?? "");
+    browseDirData.set(parent);
+    browseDirSelected.set(entry.path);
+    await loadBrowseChild(entry);
+    return;
+  }
+  await loadPreviewAt(entry.path, 0);
+}
+
+/** 浏览态「上级」：进入父目录（已在盘符根目录时无动作）。 */
+export async function browseUp() {
+  const cur = browseDirPath();
+  if (!cur) return;
+  const parent = parentPath(cur);
+  if (!parent) return;
+  await loadBrowseDir(parent);
+}
+
+function missingPreview(path: string, name: string, message: string): FilePreview {
+  return {
+    path,
+    name,
+    ext: extOf(name),
+    size: 0,
+    modified: 0,
+    kind: "missing",
+    language: "",
+    text: "",
+    truncated: false,
+    lines: 0,
+    dataUrl: "",
+    message,
+    entries: [],
+  };
+}
+
+/** 重新读取当前预览文件，保持预览目标 / 位置不变，只更新内容与元信息。 */
+async function refreshOpenPreview() {
+  const target = previewTarget();
+  if (!target) return;
+  const seq = ++previewRequestSeq;
+  try {
+    const r = await Valise.previewFile(target.path);
+    if (seq !== previewRequestSeq) return;
+    const cur = previewTarget();
+    if (!cur || cur.path !== target.path) return;
+    previewData.set(r);
+  } catch (e) {
+    if (seq !== previewRequestSeq) return;
+    const cur = previewTarget();
+    if (!cur || cur.path !== target.path) return;
+    previewData.set(missingPreview(target.path, target.name, errText(e)));
+  } finally {
+    if (seq === previewRequestSeq) previewLoading.set(false);
+  }
+}
+
+/** 静默刷新左栏浏览目录（保留当前选中项与预览，不清空旧列表避免闪烁）。 */
+async function refreshBrowseDir() {
+  const path = browseDirPath();
+  if (!path) return;
+  const seq = ++browseSeq;
+  try {
+    const r = await Valise.previewFile(path);
+    if (seq !== browseSeq || browseDirPath() !== path) return;
+    browseDirData.set(r);
+    if (r.kind === "directory") {
+      const entries = r.entries ?? [];
+      const selected = browseDirSelected();
+      if (selected && !entries.some((e) => e.path.toLowerCase() === selected.toLowerCase())) {
+        browseDirSelected.set("");
+      }
+    }
+  } catch (e) {
+    if (seq !== browseSeq || browseDirPath() !== path) return;
+    browseDirData.set(missingPreview(path, fileNameOf(path), errText(e)));
+  }
+}
+
+/** 静默刷新右栏子目录列表（仍停留在同一子目录时更新条目）。 */
+async function refreshBrowseChild() {
+  const cur = browseChildData();
+  if (!cur) return;
+  const path = cur.path;
+  const seq = ++browseChildSeq;
+  try {
+    const r = await Valise.previewFile(path);
+    if (seq !== browseChildSeq) return;
+    const now = browseChildData();
+    if (!now || now.path.toLowerCase() !== path.toLowerCase()) return;
+    browseChildData.set(r);
+  } catch (e) {
+    if (seq !== browseChildSeq) return;
+    const now = browseChildData();
+    if (!now || now.path.toLowerCase() !== path.toLowerCase()) return;
+    browseChildData.set({
+      ...now,
+      kind: "missing",
+      message: errText(e),
+      entries: [],
+    });
+  }
+}
+
+/** 只保留仍存在于最新结果里的选中行，并同步清理失效的连选锚点。 */
+function pruneSelection(validKeys: readonly string[]) {
+  const valid = new Set(validKeys);
+  const current = selectedKeys();
+  const next = current.filter((k) => valid.has(k));
+  if (next.length !== current.length) selectedKeys.set(next);
+  const anchor = resultSelectionAnchor();
+  if (anchor && !valid.has(anchor)) resultSelectionAnchor.set(null);
+}
+
+/** 静默重跑当前搜索，更新结果并修剪已不存在的选中项（不弹重复提示、不重置折叠态）。 */
+async function refreshSearchResults() {
+  const q = query().trim();
+  const searchMode = mode();
+  if (!q || searchMode === "vcs") return;
+  const cfg = config();
+  if (!cfg) return;
+  const ids = allFoldersSelected() ? cfg.groups.map((g) => g.id) : cfg.activeGroups;
+  const folderIds = selectedFolderIds();
+  const seq = ++searchSeq;
+  loading.set(true);
+  errorText.set(null);
+  try {
+    if (searchMode === "files") {
+      const r = await Valise.searchFiles(q, ids, folderIds);
+      if (seq !== searchSeq) return;
+      fileResult.set(r);
+      textResult.set(null);
+      pruneSelection(fromFileHits(r.hits).map((row) => row.key));
+    } else {
+      const r = await Valise.searchText(q, ids, folderIds);
+      if (seq !== searchSeq) return;
+      textResult.set(r);
+      fileResult.set(null);
+      pruneSelection(fromTextHits(r.hits).map((row) => row.key));
+    }
+  } catch (e) {
+    if (seq !== searchSeq) return;
+    errorText.set(errText(e));
+  } finally {
+    if (seq === searchSeq) loading.set(false);
+  }
+}
+
+/** 刷新当前模式下的文件列表（搜索结果 / 浏览目录 / 子目录 / 预览）；变更模式走 loadVcs。 */
+async function refreshFileLists() {
+  if (mode() === "vcs") return;
+  const tasks: Promise<void>[] = [];
+  if (searchActive()) tasks.push(refreshSearchResults());
+  if (browseDirPath()) tasks.push(refreshBrowseDir());
+  if (browseChildData()) tasks.push(refreshBrowseChild());
+  if (previewTarget()) tasks.push(refreshOpenPreview());
+  await Promise.all(tasks);
+}
+
+/**
+ * 任意会改动磁盘或影响列表内容的操作成功后调用：按当前模式刷新正在展示的文件列表，
+ * 确保界面上的结果 / 目录 / 变更列表始终与磁盘一致。
+ */
+export async function refreshCurrentList(): Promise<void> {
+  if (mode() === "vcs") {
+    await loadVcs();
+    return;
+  }
+  await refreshFileLists();
+}
+
+let listRefreshTimer: any = null;
+
+/** 延迟触发一次列表刷新并做去抖（终端连续回车 / 粘贴多行时只刷新最后状态）。 */
+export function scheduleListRefresh(delay = 450) {
+  if (listRefreshTimer) clearTimeout(listRefreshTimer);
+  listRefreshTimer = setTimeout(() => {
+    listRefreshTimer = null;
+    void refreshCurrentList();
+  }, delay);
+}
+
+/** 搜索态「返回文件夹」：退出搜索结果，左栏恢复当前浏览目录并刷新为磁盘最新。 */
+export function returnToBrowse() {
+  if (!browseDirPath()) return;
+  searchSeq += 1;
+  loading.set(false);
+  searchActive.set(false);
+  query.set("");
+  clearRowSelection();
+  clearBrowseChild();
+  void refreshBrowseDir();
+}
+
+/** 清空搜索词：若处于搜索态则回到浏览态（或空态）；浏览态下只清输入框，不动目录与预览。 */
+export function clearSearch() {
+  searchSeq += 1;
+  loading.set(false);
+  query.set("");
+  if (mode() === "vcs") return;
+  if (!searchActive()) return;
+  searchActive.set(false);
+  clearRowSelection();
+  clearBrowseChild();
+  fileResult.set(null);
+  textResult.set(null);
+  collapsed.set({});
+  treeCollapsed.set({});
 }
 
 /** 当前多选里涉及的唯一文件数（文本模式同一文件多行只算一个）。 */
@@ -621,7 +1151,18 @@ export function alert(title: string, body: string, tone: "info" | "error" = "err
   dialog.set({ title, body, tone });
 }
 
-/** 弹一个单行输入框（重命名等）。 */
+/** 二次确认弹窗（复用消息框形态：取消 + 确认双按钮）。 */
+export function askConfirm(
+  title: string,
+  body: string,
+  confirmLabel: string,
+  onConfirm: () => void,
+  tone: "warning" | "info" = "warning",
+) {
+  dialog.set({ title, body, tone, confirmLabel, onConfirm });
+}
+
+/** 弹一个单行输入框（重命名 / 提交说明等）。 */
 export function askText(
   title: string,
   label: string,
@@ -685,19 +1226,22 @@ export async function boot() {
         .join(" / ");
       errorText.set(`未检测到 ${missing}，对应搜索不可用。点右上角「设置」可指定路径，或按提示安装。`);
     }
-    // 默认停在「变更工作区」时，启动后自动读取一次工作区状态；没有可搜索的根目录就不弹提示。
-    if (mode() === "vcs") {
-      const hasRoots = cfg.groups.some(
-        (g) => cfg.activeGroups.includes(g.id) && g.folders.length > 0,
-      );
-      if (hasRoots) loadVcs();
-    }
+    // 默认停在「变更工作区」时不自动扫描：等用户在左侧选择文件夹（或显式查看全部）再加载。
   } catch (e) {
     errorText.set(errText(e));
   }
 }
 
 // ---- 搜索 ---------------------------------------------------------------
+
+/** 搜索请求序号：取消 / 重新搜索后，旧请求返回的结果直接丢弃。 */
+let searchSeq = 0;
+
+export function cancelSearch() {
+  searchSeq += 1;
+  loading.set(false);
+  toast("已取消");
+}
 
 export async function runSearch() {
   // 变更模式下「搜索」按钮 / 回车 = 刷新（输入框只用来筛选当前列表）。
@@ -707,67 +1251,106 @@ export async function runSearch() {
   }
   const q = query().trim();
   if (!q) {
+    if (searchActive() || browseDirPath()) {
+      clearSearch();
+      return;
+    }
     toast("请输入要搜索的内容", "error");
     return;
   }
   const cfg = config();
   if (!cfg) return;
   if (cfg.groups.every((g) => g.folders.length === 0)) {
-    alert("还没有固定文件夹", "先把常用文件夹拖到左侧的分组里（或底部绑定区），再开始搜索。");
+    alert("还没有固定文件夹", "先把常用文件夹加入左侧的分组，再开始搜索。");
     return;
   }
-  const ids = cfg.activeGroups;
+  const ids = allFoldersSelected() ? cfg.groups.map((g) => g.id) : cfg.activeGroups;
   const folderIds = selectedFolderIds();
+  const seq = ++searchSeq;
+  const searchMode = mode();
+  // 新搜索开始就收起旧的预览并切到搜索态（浏览目录保留，供「返回文件夹」）。
+  clearRowSelection();
+  clearBrowseChild();
+  searchActive.set(true);
   loading.set(true);
   errorText.set(null);
   try {
-    if (mode() === "files") {
+    if (searchMode === "files") {
       const r = await Valise.searchFiles(q, ids, folderIds);
+      if (seq !== searchSeq) return;
       fileResult.set(r);
       textResult.set(null);
       if (r.hits.length === 0) toast(`没有匹配「${q}」的文件名`);
     } else {
       const r = await Valise.searchText(q, ids, folderIds);
+      if (seq !== searchSeq) return;
       textResult.set(r);
       fileResult.set(null);
       if (r.hits.length === 0) toast(`没有匹配「${q}」的文本`);
     }
+    if (seq !== searchSeq) return;
     collapsed.set({});
     treeCollapsed.set({});
     clearRowSelection();
   } catch (e) {
+    if (seq !== searchSeq) return;
     const msg = errText(e);
     errorText.set(msg);
-    alert(mode() === "files" ? "fd 搜索失败" : "rg 搜索失败", msg);
+    alert(searchMode === "files" ? "fd 搜索失败" : "rg 搜索失败", msg);
   } finally {
-    loading.set(false);
+    if (seq === searchSeq) loading.set(false);
   }
 }
 
 export function switchMode(next: SearchMode) {
   if (mode() === next) return;
-  const fromVcs = mode() === "vcs";
+  // 切换模式时立刻作废进行中的搜索 / 变更读取，避免旧结果回填到新界面。
+  searchSeq += 1;
+  loading.set(false);
+  vcsRequestSeq += 1;
+  vcsDiffRequestSeq += 1;
+  vcsLoading.set(false);
+  vcsDiffLoading.set(false);
+  const prev = mode();
+  const fromVcs = prev === "vcs";
   mode.set(next);
   fileResult.set(null);
   textResult.set(null);
+  collapsed.set({});
   treeCollapsed.set({});
+  searchActive.set(false);
+  query.set("");
   clearRowSelection();
   vcsSelected.set(null);
   vcsDiff.set(null);
   vcsStatus.set(null);
   vcsHistory.set(null);
   vcsExcludedStatuses.set([]);
+  allFoldersSelected.set(false);
   errorText.set(null);
   if (next === "vcs") {
-    // 进入变更模式时清掉搜索词，避免把上一次的搜索关键词当成列表筛选条件。
-    query.set("");
-    loadVcs();
+    exitBrowseState();
+    // 已选文件夹则按选中范围加载；未选则展示空态引导，不自动全量扫描。
+    if (selectedFolderIds().length > 0) loadVcs();
     return;
   }
-  // 变更模式里的输入框是列表筛选词，切回搜索时不该拿它去自动搜。
-  if (fromVcs) query.set("");
-  const q = query().trim();
-  if (q) runSearch();
+  if (fromVcs) {
+    // 从变更模式切回搜索：清掉浏览态；若此前单选了某个文件夹，直接进入它的目录浏览。
+    browseSeq += 1;
+    browseDirPath.set("");
+    browseDirData.set(null);
+    browseDirSelected.set("");
+    browseDirLoading.set(false);
+    clearBrowseChild();
+    const picked = selectedFolderIds();
+    if (picked.length === 1) {
+      const folder = config()
+        ?.groups.flatMap((g) => g.folders)
+        .find((f) => f.id === picked[0]);
+      if (folder) void loadBrowseDir(folder.path);
+    }
+  }
+  // 文件名 ↔ 文本：保留当前范围与浏览目录，只退出搜索态（上方已清空搜索结果与搜索词）。
 }
 
 export function switchGroupMode(next: GroupMode) {
@@ -1118,6 +1701,7 @@ export async function renameGroup(groupId: string, name: string) {
   try {
     applyConfig(await Valise.renameGroup(groupId, name));
     toast("分组已重命名");
+    reloadVcsIfActive();
   } catch (e) {
     alert("重命名失败", errText(e));
   }
@@ -1137,16 +1721,31 @@ export async function renameFolder(folderId: string, name: string) {
   try {
     applyConfig(await Valise.renameFolder(folderId, name));
     toast("文件夹已重命名");
+    reloadVcsIfActive();
   } catch (e) {
     alert("重命名失败", errText(e));
   }
 }
 
+/** 设置 / 清除文件夹的侧栏别名（空字符串恢复原名展示，不改原名）。 */
+export async function setFolderAlias(folderId: string, alias: string) {
+  try {
+    applyConfig(await Valise.setFolderAlias(folderId, alias));
+    toast(alias.trim() ? "别名已设置" : "已清除别名");
+  } catch (e) {
+    toast(errText(e), "error");
+  }
+}
+
+async function dropFolderBinding(folderId: string) {
+  applyConfig(await Valise.removeFolder(folderId));
+  reloadVcsIfActive();
+}
+
 export async function removeFolder(folderId: string) {
   try {
-    applyConfig(await Valise.removeFolder(folderId));
+    await dropFolderBinding(folderId);
     toast("已移除该文件夹");
-    reloadVcsIfActive();
   } catch (e) {
     alert("移除失败", errText(e));
   }
@@ -1162,6 +1761,26 @@ export async function moveFolder(folderId: string, groupId: string) {
   }
 }
 
+/**
+ * 按给定顺序重排一个分组内的文件夹（拖拽结束调用）。
+ * `folderIds` 必须是该组全部文件夹的新顺序；顺序没变就不写盘。
+ */
+export async function reorderFolders(groupId: string, folderIds: string[]) {
+  const current = config()?.groups.find((g) => g.id === groupId)?.folders.map((f) => f.id) ?? [];
+  if (
+    current.length === folderIds.length &&
+    current.every((id, i) => id === folderIds[i])
+  ) {
+    return;
+  }
+  try {
+    applyConfig(await Valise.reorderFolders(groupId, folderIds));
+    reloadVcsIfActive();
+  } catch (e) {
+    toast(errText(e), "error");
+  }
+}
+
 export async function saveSettings(settings: Settings) {
   try {
     applyConfig(await Valise.updateSettings(settings));
@@ -1169,9 +1788,12 @@ export async function saveSettings(settings: Settings) {
     tools.set(st);
     applyDefaultView(settings.defaultView);
     const targetMode = normalizeDefaultMode(settings.defaultMode);
-    if (targetMode !== mode()) {
+    const modeChanged = targetMode !== mode();
+    if (modeChanged) {
       if (targetMode === "vcs") vcsTab.set("worktree");
       switchMode(targetMode);
+    } else {
+      reloadVcsIfActive();
     }
     toast("设置已保存");
     showSettings.set(false);
@@ -1195,6 +1817,20 @@ export async function saveMenus(menus: CustomMenu[]) {
 // 并发请求的序号：快速切换页签 / 范围时丢弃过期结果，避免旧响应覆盖新列表或新 diff。
 let vcsRequestSeq = 0;
 let vcsDiffRequestSeq = 0;
+
+/** 清空变更模式的数据并回到空态引导（未选择范围时使用）。 */
+function resetVcsScope() {
+  vcsRequestSeq += 1;
+  vcsDiffRequestSeq += 1;
+  vcsLoading.set(false);
+  vcsDiffLoading.set(false);
+  vcsStatus.set(null);
+  vcsHistory.set(null);
+  vcsSelected.set(null);
+  vcsDiff.set(null);
+  vcsExcludedStatuses.set([]);
+  errorText.set(null);
+}
 
 /** 工作区页里第一个可见的变更（用于加载后自动选中并展示 diff）。 */
 function firstVisibleChange(
@@ -1221,11 +1857,16 @@ function firstHistoryChange(res: VcsHistoryResult, filter: string): VcsChange | 
 export async function loadVcs() {
   const cfg = config();
   if (!cfg) return;
-  if (cfg.groups.every((g) => g.folders.length === 0)) {
-    alert("还没有固定文件夹", "先把常用文件夹拖到左侧的分组里（或底部绑定区），再查看变更。");
+  // 默认不扫描全部：未选文件夹且未显式点「查看全部」时保持空态引导，不发任何请求。
+  if (!vcsScopeReady()) {
+    resetVcsScope();
     return;
   }
-  const ids = cfg.activeGroups;
+  if (cfg.groups.every((g) => g.folders.length === 0)) {
+    alert("还没有固定文件夹", "先把常用文件夹加入左侧的分组，再查看变更。");
+    return;
+  }
+  const ids = allFoldersSelected() ? cfg.groups.map((g) => g.id) : cfg.activeGroups;
   const folderIds = selectedFolderIds();
   const tab = vcsTab();
   const filter = query().trim();
@@ -1266,6 +1907,15 @@ export async function loadVcs() {
 
 export function refreshVcs() {
   loadVcs();
+}
+
+/** 取消进行中的变更读取 / diff 读取：立即恢复界面，丢弃稍后返回的旧结果。 */
+export function cancelVcs() {
+  vcsRequestSeq += 1;
+  vcsDiffRequestSeq += 1;
+  vcsLoading.set(false);
+  vcsDiffLoading.set(false);
+  toast("已取消");
 }
 
 export function switchVcsTab(next: VcsTab) {
@@ -1439,6 +2089,287 @@ export function isVcsSelected(change: VcsChange): boolean {
   );
 }
 
+// ---- 文件操作（重命名 / 删除到回收站） ------------------------------------
+
+/** 打开「重命名」输入框（标题、所在目录 label、当前文件名预填）。 */
+export function askRename(path: string, name: string) {
+  const dir = parentPath(path) ?? "";
+  askText("重命名", dir, name, (v) => {
+    void renamePathAction(path, v);
+  }, "重命名");
+}
+
+/** 执行重命名：同名无变化直接返回；非法字符前端先拦一层（后端同样校验）。 */
+export async function renamePathAction(path: string, newName: string) {
+  const name = newName.trim();
+  const current = fileNameOf(path);
+  if (name.toLowerCase() === current.toLowerCase()) return;
+  const invalid = validateFileName(name);
+  if (invalid) {
+    toast(invalid, "error");
+    return;
+  }
+  try {
+    const newPath = await Valise.renamePath(path, name);
+    applyRenamed(path, newPath, name);
+    await refreshCurrentList();
+    toast(`已重命名：${name}`);
+  } catch (e) {
+    toast(errText(e), "error");
+  }
+}
+
+function applyRenamed(oldPath: string, newPath: string, newName: string) {
+  const k = oldPath.toLowerCase();
+  const ext = extOf(newName);
+  const fr = fileResult();
+  if (fr) {
+    fileResult.set({
+      ...fr,
+      hits: fr.hits.map((h) =>
+        h.path.toLowerCase() === k ? { ...h, path: newPath, name: newName, ext } : h,
+      ),
+    });
+  }
+  const tr = textResult();
+  if (tr) {
+    textResult.set({
+      ...tr,
+      hits: tr.hits.map((h) =>
+        h.path.toLowerCase() === k ? { ...h, path: newPath, name: newName, ext } : h,
+      ),
+    });
+  }
+  const remap = (key: string) => (key.includes(oldPath) ? key.split(oldPath).join(newPath) : key);
+  selectedKeys.set(selectedKeys().map(remap));
+  const anchor = resultSelectionAnchor();
+  if (anchor) resultSelectionAnchor.set(remap(anchor));
+  const t = previewTarget();
+  if (t && t.path.toLowerCase() === k) {
+    previewTarget.set({ ...t, path: newPath, name: newName, ext });
+    const d = previewData();
+    if (d) previewData.set({ ...d, path: newPath, name: newName, ext });
+  }
+  const renameEntry = (entry: DirEntry) =>
+    entry.path.toLowerCase() === k ? { ...entry, path: newPath, name: newName } : entry;
+  browseDirData.set(mapDirEntries(browseDirData(), renameEntry));
+  browseChildData.set(mapDirEntries(browseChildData(), renameEntry));
+  const p = previewData();
+  if (p) previewData.set(mapDirEntries(p, renameEntry));
+  if (browseDirPath().toLowerCase() === k) browseDirPath.set(newPath);
+  if (browseDirSelected().toLowerCase() === k) browseDirSelected.set(newPath);
+  const cd = browseChildData();
+  if (cd?.path.toLowerCase() === k) browseChildData.set({ ...cd, path: newPath, name: newName });
+}
+
+/** 删除前确认（文案含文件名）。`onDone` 只在删除成功后调用。 */
+export function askTrashPath(path: string, name?: string, onDone?: (path: string) => void) {
+  const label = name || fileNameOf(path);
+  askConfirm(
+    "删除到回收站",
+    `确定要把「${label}」移到回收站吗？\n${path}`,
+    "删除",
+    () => {
+      void trashPath(path, label, onDone);
+    },
+  );
+}
+
+/** 侧栏文件夹：删除磁盘目录成功后，再把它从配置里解绑。 */
+export function askTrashFolder(folderId: string, path: string, name?: string) {
+  askTrashPath(path, name, () => {
+    void dropFolderBinding(folderId).catch((e) => alert("移除绑定失败", errText(e)));
+  });
+}
+
+/** 移到回收站并从结果列表 / 目录列表移除；若预览的正是它则关闭预览。 */
+export async function trashPath(path: string, name?: string, onDone?: (path: string) => void) {
+  const label = name || fileNameOf(path);
+  try {
+    await Valise.deleteToTrash(path);
+    applyTrashed(path);
+    onDone?.(path);
+    await refreshCurrentList();
+    toast(`已移到回收站：${label}`);
+  } catch (e) {
+    alert("删除失败", errText(e));
+  }
+}
+
+/** 目录列表条目改名 / 移除；没有变化时保留原引用。 */
+function mapDirEntries(
+  preview: FilePreview | null,
+  fn: (entry: DirEntry) => DirEntry | null,
+): FilePreview | null {
+  if (!preview?.entries?.length) return preview;
+  const entries: DirEntry[] = [];
+  let changed = false;
+  for (const entry of preview.entries) {
+    const next = fn(entry);
+    if (!next) {
+      changed = true;
+    } else {
+      if (next !== entry) changed = true;
+      entries.push(next);
+    }
+  }
+  return changed ? { ...preview, entries } : preview;
+}
+
+function applyTrashed(path: string) {
+  const k = path.toLowerCase();
+  const drop = (entry: DirEntry) => (entry.path.toLowerCase() === k ? null : entry);
+  // 正在浏览的就是被删目录时直接退出浏览态，避免留下读不到的空列表。
+  if (browseDirPath().toLowerCase() === k) exitBrowseState();
+  if (browseChildData()?.path.toLowerCase() === k) clearBrowseChild();
+  if (browseDirSelected().toLowerCase() === k) browseDirSelected.set("");
+  browseDirData.set(mapDirEntries(browseDirData(), drop));
+  browseChildData.set(mapDirEntries(browseChildData(), drop));
+  const p = previewData();
+  if (p) previewData.set(mapDirEntries(p, drop));
+  if (previewTarget()?.path.toLowerCase() === k) closePreview();
+  const fr = fileResult();
+  if (fr) fileResult.set({ ...fr, hits: fr.hits.filter((h) => h.path.toLowerCase() !== k) });
+  const tr = textResult();
+  if (tr) textResult.set({ ...tr, hits: tr.hits.filter((h) => h.path.toLowerCase() !== k) });
+  selectedKeys.set(selectedKeys().filter((key) => !key.toLowerCase().includes(k)));
+}
+
+/** 复制任意文本到剪贴板（「复制提交 ID」等）。 */
+export async function copyText(text: string, label = "已复制") {
+  try {
+    const r = await Clipboard.writeText(text);
+    if (r === "failed") toast("复制失败", "error");
+    else toast(label);
+  } catch (e) {
+    alert("复制失败", errText(e));
+  }
+}
+
+// ---- 变更写操作（暂存 / 取消暂存 / 丢弃 / 删除 / 提交） ----------------------
+
+/** 正在执行中的变更操作（用于 diff 头部按钮禁用与「暂存中…」文案）。 */
+export const vcsActionBusy = signal<{ path: string; action: string } | null>(null);
+
+/** 触发一个变更写操作：危险操作先弹确认框，其余直接执行。 */
+export function handleVcsAction(
+  change: VcsChange,
+  item: VcsRowMenuItem,
+  opts: { fromHeader?: boolean } = {},
+) {
+  if (item.destructive) {
+    const confirmLabel =
+      item.svnVerb === "delete"
+        ? "删除"
+        : item.svnVerb === "revert"
+          ? "还原"
+          : item.action === "delete"
+            ? "删除"
+            : "丢弃";
+    askConfirm(item.confirmTitle || "确认操作", item.confirmBody, confirmLabel, () => {
+      void executeVcsAction(change, item, opts);
+    });
+    return;
+  }
+  void executeVcsAction(change, item, opts);
+}
+
+export async function executeVcsAction(
+  change: VcsChange,
+  item: VcsRowMenuItem,
+  opts: { fromHeader?: boolean } = {},
+) {
+  const busyAction =
+    item.action === "discard" && item.svnVerb === "delete" ? "delete" : item.action;
+  vcsActionBusy.set({ path: change.path, action: busyAction });
+  try {
+    if (item.action === "stage") {
+      await Valise.vcsStage(change.repoKind, change.repoRoot, change.path);
+    } else if (item.action === "unstage") {
+      await Valise.vcsUnstage(change.repoKind, change.repoRoot, change.path);
+    } else if (item.action === "discard") {
+      await Valise.vcsDiscard(
+        change.repoKind,
+        change.repoRoot,
+        change.path,
+        change.oldPath || "",
+        item.svnVerb || "revert",
+      );
+    } else if (item.action === "delete") {
+      await Valise.deleteToTrash(change.path);
+    }
+    toast(`${item.label.replace(/…$/, "")}：${change.name}`);
+    await refreshCurrentList();
+  } catch (e) {
+    const msg = errText(e);
+    if (opts.fromHeader) toast(msg, "error");
+    else alert("操作失败", msg);
+  } finally {
+    const busy = vcsActionBusy();
+    if (busy && busy.path === change.path) vcsActionBusy.set(null);
+  }
+}
+
+/** 当前可用于提交的 git 仓库（优先有已暂存改动的；svn / 历史页不显示提交入口）。 */
+export const vcsCommitRepo = computed<VcsRepoInfo | null>(() => {
+  if (vcsTab() !== "worktree") return null;
+  const repos = (vcsStatus()?.repos ?? []).filter((r) => r.kind.toLowerCase() === "git");
+  if (repos.length === 0) return null;
+  const changes = vcsStatus()?.changes ?? [];
+  const withStaged = repos.find((repo) => {
+    const root = repo.repoRoot.toLowerCase();
+    return changes.some(
+      (c) =>
+        c.repoKind.toLowerCase() === "git" &&
+        c.repoRoot.toLowerCase() === root &&
+        isGitStaged(c),
+    );
+  });
+  return withStaged ?? repos[0];
+});
+
+/** 该仓库已暂存的文件数。 */
+export const vcsStagedCount = computed(() => {
+  const repo = vcsCommitRepo();
+  if (!repo) return 0;
+  const root = repo.repoRoot.toLowerCase();
+  return (vcsStatus()?.changes ?? []).filter(
+    (c) =>
+      c.repoKind.toLowerCase() === "git" &&
+      c.repoRoot.toLowerCase() === root &&
+      isGitStaged(c),
+  ).length;
+});
+
+/** 打开提交说明输入框（展示仓库名 + 已暂存文件数）。 */
+export function openCommitDialog() {
+  const repo = vcsCommitRepo();
+  if (!repo) return;
+  const n = vcsStagedCount();
+  if (n <= 0) return;
+  const repoName = repo.rootName || fileNameOf(repo.repoRoot);
+  askText(
+    "提交更改",
+    `${repoName}：已暂存 ${n} 个文件`,
+    "",
+    (message) => {
+      void commitVcs(repo, message);
+    },
+    "提交",
+    "提交说明（例如 feat: ...）",
+  );
+}
+
+export async function commitVcs(repo: VcsRepoInfo, message: string) {
+  try {
+    const id = await Valise.vcsCommit("git", repo.repoRoot, message);
+    toast(`已提交 ${id}`);
+    await refreshCurrentList();
+  } catch (e) {
+    alert("提交失败", errText(e));
+  }
+}
+
 // ---- 打开 / 执行 ---------------------------------------------------------
 
 /** 按配置打开文件（默认 winc，可在设置里切回系统默认程序）；文件夹走资源管理器。 */
@@ -1545,6 +2476,51 @@ export async function reveal(path: string) {
   }
 }
 
+/**
+ * 把目录内容压缩成同级 zip（包内是目录里的文件，不套一层目录名）。
+ * 文件名 `目录名_YYYY-MM-DD_HHmm.zip`，时间精确到分钟；同名由后端加序号。
+ * 压缩期间每 150ms 轮询一次进度，弹窗由 `zipProgress` 信号驱动；结束清理定时器。
+ */
+export async function zipDir(path: string) {
+  const name = fileNameOf(path);
+  const zipName = `${name}_${zipTimeStamp(new Date())}.zip`;
+  // 用时间戳 + 随机数作 job id：并发压缩时轮询只认自己的任务。
+  const jobId = `zip-${Date.now().toString(36)}-${Math.floor(Math.random() * 1e6).toString(36)}`;
+  zipProgress.set({
+    jobId,
+    phase: "scan",
+    done: 0,
+    total: 0,
+    current: "",
+    message: "",
+    ok: false,
+  });
+
+  // 结束标志：已发出但尚未回来的轮询不能把收起的进度弹窗又打开。
+  let finished = false;
+  const timer = setInterval(() => {
+    void Valise.zipProgress(jobId)
+      .then((p) => {
+        if (!finished && p.phase) zipProgress.set(p);
+      })
+      .catch(() => {
+        /* 轮询失败保留上一帧，下一轮再试 */
+      });
+  }, 150);
+
+  try {
+    const r = await Valise.zipDirectory(path, zipName, jobId);
+    toast(r.message);
+    await refreshCurrentList();
+  } catch (e) {
+    alert("压缩失败", errText(e));
+  } finally {
+    finished = true;
+    clearInterval(timer);
+    zipProgress.set(null);
+  }
+}
+
 export async function runCustomMenu(
   menuId: string,
   targetKind: string,
@@ -1556,6 +2532,7 @@ export async function runCustomMenu(
   try {
     const r = await Valise.runMenu(menuId, targetKind, path, groupName, folderName, line);
     toast(r.message);
+    await refreshCurrentList();
   } catch (e) {
     alert("自定义菜单执行失败", errText(e));
   }

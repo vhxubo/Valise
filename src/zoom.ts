@@ -82,3 +82,23 @@ export function accumulateWheel(
 export function zoomPercent(value: number): string {
   return `${Math.round(clampZoom(value) * 100)}%`;
 }
+
+// ---- 图片缩放与整页缩放的滚轮隔离 ------------------------------------------
+
+let imageWheelClaimed = false;
+
+/** 图片预览处理完 Ctrl+滚轮后声明本次事件已被消费，整页缩放应忽略它。 */
+export function claimImageWheel() {
+  imageWheelClaimed = true;
+  // 事件若没有冒泡到外层，下一个事件循环自动失效，避免误吞下一次整页缩放。
+  setTimeout(() => {
+    imageWheelClaimed = false;
+  }, 0);
+}
+
+/** 整页缩放询问本次 Ctrl+滚轮是否已由图片预览消费（消费一次即失效）。 */
+export function consumeImageWheelClaim(): boolean {
+  if (!imageWheelClaimed) return false;
+  imageWheelClaimed = false;
+  return true;
+}

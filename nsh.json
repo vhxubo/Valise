@@ -3,6 +3,7 @@
   "id": "com.vhxubo.valise",
   "version": "1.0.0",
   "build": 1,
+  "singleInstance": true,
   "dependencies": {
     "valise-native": {
       "path": "ext/valise-native"

@@ -40,6 +40,28 @@ test("设置面板提供默认模式与默认展示方式配置", async () => {
   await app.waitUntil(() => !app.texts().join("\n").includes("默认视图"), { timeout: 8000 });
 });
 
+test("设置面板提供终端 shell 配置与探测结果", async () => {
+  const app = await boot();
+  await app.press("设置");
+  await app.press("id:settings-tab-terminal");
+  await app.waitUntil(() => app.texts().join("\n").includes("内置终端使用的 Shell"), { timeout: 8000 });
+
+  const texts = app.texts().join("\n");
+  expect(texts).toContain("启动方式");
+  expect(texts).toContain("自动");
+  expect(texts).toContain("PowerShell 7");
+  expect(texts).toContain("探测结果");
+  expect(texts).toContain("当前选用");
+
+  // 只验证控件可点，不保存（避免改动持久配置影响其它用例）。
+  await app.press("id:settings-shell-pwsh7");
+  await app.press("id:settings-shell-custom");
+  await app.waitUntil(() => app.texts().join("\n").includes("可执行文件完整路径"), { timeout: 8000 });
+  await app.press("id:settings-shell-auto");
+  await app.press("取消");
+  await app.waitUntil(() => !app.texts().join("\n").includes("内置终端使用的 Shell"), { timeout: 8000 });
+});
+
 test("搜索结果支持树状与平铺切换", async () => {
   const app = await boot();
   await ensureExtBound(app);

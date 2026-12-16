@@ -16,11 +16,8 @@ export type TestApp = Awaited<ReturnType<typeof open>>;
 /** 起应用并等配置读完（分组卡片渲染出来）。路径按本模块所在目录解析。 */
 export async function boot(): Promise<TestApp> {
   const app = await open("../App.tsx", DESKTOP);
-  // 分组列表头部（「分组 · N 个固定文件夹」）只在配置读完后才渲染；不能拿头部计数当信号（配置到达前是 0）。
-  await app.waitUntil(
-    () => app.texts().includes("分组") && app.texts().some((t) => t.includes("个固定文件夹")),
-    { timeout: 15000 },
-  );
+  // 分组列表头部的按钮只在配置读完后才渲染，用它当配置就绪信号。
+  await app.waitFor("id:groups-toggle-all", { timeout: 15000 });
   return app;
 }
 

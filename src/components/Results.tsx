@@ -1,11 +1,16 @@
 /** 主区域：搜索栏 + 结果元信息 + 按「文件夹 / 后缀 / 文件」分组的结果列表。 */
 
 import { Scroll, Text, View } from "nsh";
-import { Button, ContextMenu, Input, MenuItem, ResizablePanel, ResizablePanelGroup } from "nsh/base";
+import { ContextMenu, MenuItem, ResizablePanel, ResizablePanelGroup } from "nsh/base";
 import type { CustomMenu } from "valise-native";
 
 import type { Row, SearchTreeRow } from "../results";
 import {
+  askRename,
+  askTrashPath,
+  browseDirPath,
+  cancelSearch,
+  clearFolderSelection,
   clearRowSelection,
   closePreview,
   collapseAll,
@@ -35,11 +40,13 @@ import {
   previewTarget,
   previewWidth,
   query,
+  returnToBrowse,
   reveal,
   rows,
   runCustomMenu,
   runSearch,
   scopeLabel,
+  searchActive,
   searchTreeCollapsibleKeys,
   searchTreeRows,
   sections,
@@ -51,7 +58,6 @@ import {
   zoom,
   showSettings,
   switchGroupMode,
-  switchMode,
   switchViewMode,
   switchVcsTab,
   toggleTreeCollapsed,
@@ -59,18 +65,19 @@ import {
   tools,
   truncated,
   vcsHistoryLimit,
-  vcsLoading,
+  vcsScopeReady,
   vcsTab,
   vcsTreeCollapsibleKeys,
   vcsVisibleCommits,
   viewMode,
   warnings,
 } from "../store";
-import { cls, formatBytes, formatElapsed, isDoubleClick, shortPath } from "../ui";
+import { cls, formatBytes, formatElapsed, isDoubleClick, pathTailParts, shortPath } from "../ui";
 import { FileIcon, FolderIcon } from "./FileIcon";
-import { FilePreviewPane } from "./FilePreview";
+import { ChildDirPane, DirBrowsePane, FileContentPane } from "./FilePreview";
 import { TreeGuides } from "./Tree";
 import { VcsView } from "./VcsPane";
+import { ZoomControl } from "./ZoomControl";
 
 const POPUP = "min-w-(--z-208) rounded-(--z-8) border border-border bg-popover p-(--z-4) shadow-xl";
 const ITEM =
@@ -187,9 +194,9 @@ function ResultRow(props: { row: () => Row; guides?: number }) {
                 </View>
               ) : null}
               <View class="flex-row items-center gap-(--z-6)" style={{ minWidth: 0 }}>
+                {/* 宽度优先给末两级（根目录 + 相对目录），开头用 … 省略；完整路径仍由 tooltip 提供 */}
                 <Text class="flex-1 text-(length:--z-10) text-muted-foreground truncate">
-                  {r().groupName} / {r().rootName}
-                  {relDir() ? ` / ${relDir()}` : ""}
+                  {pathTailParts([r().groupName, r().rootName, relDir()])}
                 </Text>
                 {r().size > 0 ? (
                   <Text class="shrink-0 text-(length:--z-10) text-muted-foreground">{formatBytes(r().size)}</Text>
@@ -216,6 +223,12 @@ function ResultRow(props: { row: () => Row; guides?: number }) {
       </MenuItem>
       <MenuItem class={ITEM} onSelect={() => copyPath(r().path)}>
         <Text class="text-(length:--z-12)">复制路径</Text>
+      </MenuItem>
+      <MenuItem class={ITEM} onSelect={() => askRename(r().path, r().name)}>
+        <Text class="text-(length:--z-12)">重命名…</Text>
+      </MenuItem>
+      <MenuItem class={ITEM} onSelect={() => askTrashPath(r().path, r().name)}>
+        <Text class="text-(length:--z-12) text-destructive">删除到回收站…</Text>
       </MenuItem>
       <Each of={customMenus()}>
         {(m) => (
@@ -393,7 +406,6 @@ function EmptyState() {
 }
 
 export function SearchPane() {
-  const q = query;
   const modeHint = () =>
     mode() === "files"
       ? "fd · 文件名 / 通配符"
@@ -405,47 +417,8 @@ export function SearchPane() {
 
   return (
     <View testID="search-pane" class="bg-background" style={{ flex: 1, minWidth: 0, minHeight: 0 }}>
-      {/* 搜索栏 */}
+      {/* 主区域头部：只剩一行上下文工具条（模式 / 输入框 / 搜索按钮已移到标题栏） */}
       <View class="gap-(--z-6) border-b border-border bg-card px-(--z-8) py-(--z-6)">
-        {/* 输入框吃掉剩余宽度；minWidth: 0 让它能被压缩，不会把「搜索」按钮挤出可视区 */}
-        <View style={{ flexDirection: "row", alignItems: "center", gap: 6 * zoom() }}>
-          <View class="flex-row items-center gap-(--z-2) rounded-(--z-6) bg-muted p-(--z-2)">
-            <Seg active={mode() === "vcs"} label="变更" onPress={() => switchMode("vcs")} />
-            <Seg active={mode() === "files"} label="文件名" onPress={() => switchMode("files")} />
-            <Seg active={mode() === "text"} label="文本" onPress={() => switchMode("text")} />
-          </View>
-          <Input
-            testID="search-input"
-            class="h-(--z-28) rounded-(--z-6) border border-input bg-background px-(--z-8) text-(length:--z-12) text-foreground"
-            style={{ flex: 1, minWidth: 0 }}
-            value={q()}
-            placeholder={
-              mode() === "files"
-                ? "文件名关键词，或 *.ps1 / *app*"
-                : mode() === "text"
-                  ? "要搜索的文本内容（按字面量）"
-                  : "筛选路径关键词（输入即筛选，留空看全部）"
-            }
-            onSubmit={() => runSearch()}
-            onChange={(e) => q.set(e.value)}
-          />
-          <Button
-            testID="search-button"
-            class="h-(--z-28) items-center justify-center rounded-(--z-6) bg-primary px-(--z-12) hover:bg-primary/90 active:bg-primary/80"
-            onPress={() => runSearch()}
-          >
-            <Text class="text-(length:--z-12) font-medium text-primary-foreground">
-              {mode() === "vcs"
-                ? vcsLoading()
-                  ? "读取中…"
-                  : "刷新"
-                : loading()
-                  ? "搜索中…"
-                  : "搜索"}
-            </Text>
-          </Button>
-        </View>
-
         {mode() === "vcs" ? (
           <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 6 * zoom() }}>
             <View class="flex-row items-center gap-(--z-6)" style={{ minWidth: 0 }}>
@@ -453,8 +426,18 @@ export function SearchPane() {
                 <Seg active={vcsTab() === "worktree"} label="工作区" onPress={() => switchVcsTab("worktree")} />
                 <Seg active={vcsTab() === "history"} label="历史" onPress={() => switchVcsTab("history")} />
               </View>
-              <View class="rounded-(--z-4) border border-border bg-background px-(--z-6) py-(--z-2)" style={{ minWidth: 0 }}>
+              <View class="flex-row items-center gap-(--z-2) rounded-(--z-4) border border-border bg-background px-(--z-6) py-(--z-2)" style={{ minWidth: 0 }}>
                 <Text class="text-(length:--z-10) text-muted-foreground truncate">范围：{scopeLabel()}</Text>
+                {vcsScopeReady() ? (
+                  <View
+                    testID="scope-clear"
+                    tooltip="清空范围，回到空态引导"
+                    class="size-(--z-16) shrink-0 items-center justify-center rounded-(--z-4) hover:bg-accent active:bg-accent/70"
+                    onPress={() => clearFolderSelection()}
+                  >
+                    <Text class="text-(length:--z-10) leading-none text-muted-foreground">×</Text>
+                  </View>
+                ) : null}
               </View>
               <View class="rounded-(--z-4) border border-border bg-background px-(--z-6) py-(--z-2)">
                 <Text class="text-(length:--z-10) text-muted-foreground">{modeHint()}</Text>
@@ -574,10 +557,21 @@ export function SearchPane() {
         </View>
       ) : null}
 
-      {/* 结果元信息 */}
+      {/* 结果元信息（仅搜索态展示） */}
       {mode() !== "vcs" ? (
       <View class="flex-1" style={{ minHeight: 0, minWidth: 0 }}>
+      {searchActive() ? (
       <View class="flex-row items-center gap-(--z-6) border-b border-border bg-card/60 px-(--z-8) py-(--z-4)">
+        {browseDirPath() ? (
+          <View
+            testID="back-to-folder"
+            tooltip="清空搜索并回到文件夹目录"
+            class="shrink-0 rounded-(--z-4) border border-border bg-background px-(--z-6) py-(--z-2) hover:bg-accent active:bg-accent/70"
+            onPress={() => returnToBrowse()}
+          >
+            <Text class="text-(length:--z-10) text-muted-foreground">← 返回文件夹</Text>
+          </View>
+        ) : null}
         <Text class="text-(length:--z-11) font-medium text-foreground">{rows().length} 条结果</Text>
         {rows().length > 0 ? (
           <Text class="text-(length:--z-10) text-muted-foreground">· {formatElapsed(elapsed())}</Text>
@@ -628,8 +622,9 @@ export function SearchPane() {
           {shortPath(lastCommand(), 60)}
         </Text>
       </View>
+      ) : null}
 
-      {/* 结果区 + 右侧预览：拖动中间分隔条调整预览宽度；未单击结果时预览面板隐藏 */}
+      {/* 左栏（浏览态目录 / 搜索态结果） + 右栏单栏预览：拖动分隔条调整预览宽度 */}
       <ResizablePanelGroup
         axis="horizontal"
         class="flex-1"
@@ -639,7 +634,13 @@ export function SearchPane() {
         handleAccessibilityLabel="调整预览宽度"
       >
         <ResizablePanel minSize={120 * zoom()} class="min-h-0">
-          {rows().length === 0 ? (
+          {!searchActive() ? (
+            browseDirPath() ? (
+              <DirBrowsePane />
+            ) : (
+              <EmptyState />
+            )
+          ) : rows().length === 0 ? (
             <EmptyState />
           ) : viewMode() === "tree" ? (
             <Scroll class="flex-1 px-(--z-6) py-(--z-4)">
@@ -668,33 +669,69 @@ export function SearchPane() {
           size={previewWidth() * zoom()}
           minSize={PREVIEW_MIN_WIDTH * zoom()}
           maxSize={PREVIEW_MAX_WIDTH * zoom()}
-          visible={!!previewTarget()}
+          visible={!!previewTarget() || (!searchActive() && !!browseDirPath())}
           onResize={({ size }) => setPreviewWidth(size / zoom())}
           class="min-h-0"
         >
-          {previewTarget() ? <FilePreviewPane /> : <View />}
+          {previewTarget() ? (
+            <FileContentPane />
+          ) : !searchActive() && browseDirPath() ? (
+            <ChildDirPane />
+          ) : (
+            <View />
+          )}
         </ResizablePanel>
       </ResizablePanelGroup>
 
-      {/* 底部状态条 */}
-      <View class="flex-row items-center gap-(--z-6) border-t border-border bg-card/60 px-(--z-8) py-(--z-4)">
-        <View
-          class={cls(
-            "size-(--z-6) rounded-full",
-            toolReady() ? "bg-success" : "bg-destructive",
-          )}
-        />
-        <Text class="text-(length:--z-10) text-muted-foreground">
-          {toolReady()
-            ? mode() === "files"
-              ? `fd：${tools()?.fd.version || "已就绪"}`
-              : `rg：${tools()?.rg.version || "已就绪"}`
-            : "工具未就绪"}
-        </Text>
-        <View class="flex-1" />
-        <Text class="text-(length:--z-10) text-muted-foreground">
-          单击预览 · 双击打开文件 · Ctrl / Shift 多选 · 右键更多操作
-        </Text>
+      {/* 底部状态条：右端放缩放控件。 */}
+      <View
+        testID="status-bar-files"
+        class="flex-row items-center gap-(--z-6) border-t border-border bg-card/60 px-(--z-8) py-(--z-4)"
+      >
+        {loading() ? (
+          <>
+            <View class="size-(--z-6) rounded-full bg-warning" />
+            <Text class="text-(length:--z-10) text-muted-foreground">正在搜索…</Text>
+            <View class="flex-1" />
+            <View
+              testID="status-cancel"
+              class="rounded-(--z-4) px-(--z-6) py-px hover:bg-accent active:bg-accent/70"
+              onPress={() => cancelSearch()}
+            >
+              <Text class="text-(length:--z-10) text-primary">取消</Text>
+            </View>
+          </>
+        ) : (
+          <>
+            <View
+              class={cls(
+                "size-(--z-6) rounded-full",
+                toolReady() ? "bg-success" : "bg-destructive",
+              )}
+            />
+            <Text class="text-(length:--z-10) text-muted-foreground">
+              {toolReady()
+                ? mode() === "files"
+                  ? `fd：${tools()?.fd.version || "已就绪"}`
+                  : `rg：${tools()?.rg.version || "已就绪"}`
+                : "工具未就绪"}
+            </Text>
+            <View class="flex-1" />
+            <Text
+              tooltip={
+                !searchActive() && browseDirPath()
+                  ? "左栏展示当前文件夹，单击文件夹在右侧查看下级；单击文件在右侧预览；双击用系统程序打开；「上级」返回上一级。"
+                  : "单击预览文件，双击用默认程序打开；Ctrl / Shift 多选；↑↓ 切换选中行，Enter 打开当前行；右键查看更多操作。"
+              }
+              class="text-(length:--z-10) text-muted-foreground"
+            >
+              {!searchActive() && browseDirPath()
+                ? "单击文件夹看下级 · 单击文件预览 · 双击打开 · 上级返回"
+                : "单击预览 · 双击打开 · Ctrl/Shift 多选 · ↑↓ 选择 · Enter 打开 · 右键更多"}
+            </Text>
+          </>
+        )}
+        <ZoomControl />
       </View>
       </View>
       ) : null}

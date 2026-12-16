@@ -14,6 +14,8 @@ use std::process::{Command, Output, Stdio};
 
 #[cfg(windows)]
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+#[cfg(windows)]
+const CREATE_NEW_CONSOLE: u32 = 0x0000_0010;
 
 /// 让这个子进程不创建控制台窗口（Windows）。
 pub fn hide_console(cmd: &mut Command) {
@@ -53,11 +55,20 @@ pub fn run_in(cwd: &str, program: &str, args: &[String]) -> std::io::Result<Outp
 
 /// 启动一个自带窗口的控制台程序（`powershell -NoExit`），不等待。
 ///
-/// 不设 `creation_flags`（否则窗口被隐藏），也不碰 stdio（继承即可，
-/// 让子进程拿到自己那块新控制台的输入输出）。父进程是 GUI，没有控制台，
-/// 子进程会由系统分配一个新的控制台窗口——这才是用户看到的那个 PowerShell。
+/// 不设 `CREATE_NO_WINDOW`（否则窗口被隐藏），也不碰 stdio（继承即可，
+/// 让子进程拿到自己那块新控制台的输入输出）。强制 `CREATE_NEW_CONSOLE`：
+/// 父进程（或开发时从终端里启动的 `nsh run`）自己挂着控制台时，子进程默认会
+/// 继承父控制台而不是开新窗口——用户只看到「已打开」提示、看不到 PowerShell 窗口。
+/// 显式分配新控制台后，无论 Valise 怎么启动都能弹出独立的 PowerShell 终端窗口。
 pub fn spawn_window(program: &str, args: &[String]) -> std::io::Result<()> {
-    Command::new(program).args(args).spawn().map(|_| ())
+    let mut cmd = Command::new(program);
+    cmd.args(args);
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        cmd.creation_flags(CREATE_NEW_CONSOLE);
+    }
+    cmd.spawn().map(|_| ())
 }
 
 /// 用**原样命令行**启动，不等待（`explorer.exe` 这类自己解析命令行的程序）。

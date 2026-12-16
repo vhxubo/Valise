@@ -1,4 +1,5 @@
-// 单击搜索结果右侧展示文件预览：文本 / 图片 / 二进制 / 空文件，切换、关闭与文本命中行。
+// 单击搜索结果右侧展示文件预览：文本 / 图片 / 二进制 / 空文件，切换、关闭与文本命中行；
+// 以及文件夹浏览与搜索合并后的左栏浏览态 / 搜索态切换与右栏单栏预览。
 //
 // 夹具 `test-fixtures-preview/` 是仓库里预先放好的小文件（已在 .gitignore 中），
 // 无头测试沙箱不允许 JS 侧写文件系统，所以不在测试里现场创建。
@@ -48,11 +49,18 @@ test("单击结果行右侧展示文本 / 图片预览，可切换与关闭", as
   expect(texts).toContain("sample.txt");
   expect(texts).toContain("预览命中行标记");
   expect(app.shows("id:preview-content")).toBe(true);
+  // 右栏是单栏预览：不再内嵌「所在目录」列表（左栏仍是搜索结果）。
+  expect(app.shows("id:preview-file-body")).toBe(true);
+  expect(app.shows("id:dir-pane-left")).toBe(false);
+  expect(app.shows("id:dir-pane-right")).toBe(false);
+  expect(app.shows("id:browse-pane")).toBe(false);
+  expect(app.shows("id:result-sample.png")).toBe(true);
 
   // 单击图片文件：预览切换到图片（头部类型胶囊变为「图片」）。
   await app.press("id:result-sample.png");
   await app.waitUntil(() => app.texts().join("\n").includes("图片"), { timeout: 8000 });
   await app.waitUntil(() => app.shows("id:preview-image"), { timeout: 8000 });
+  expect(app.shows("id:preview-image-zoom")).toBe(true);
   texts = app.texts().join("\n");
   expect(texts).not.toContain("只读预览");
   expect(texts).toContain("sample.png");
@@ -65,6 +73,76 @@ test("单击结果行右侧展示文本 / 图片预览，可切换与关闭", as
   await app.press("id:preview-close");
   await app.waitUntil(() => !app.shows("id:preview-pane"), { timeout: 8000 });
   expect(app.texts().join("\n")).not.toContain("只读预览");
+});
+
+test("Markdown 文件默认渲染预览，可切源码，模式跨文件与重启保留", async () => {
+  const app = await boot();
+  await bindPreviewFixture(app);
+  await searchFiles(app, "sample", "sample.md");
+  await app.waitUntil(() => app.shows("id:result-sample.md"), { timeout: 8000 });
+
+  // 单击 md：默认走渲染视图（TextView），不是只读编辑器；头部显示切换开关与 Markdown 胶囊。
+  await app.press("id:result-sample.md");
+  await app.waitUntil(() => app.shows("id:preview-pane"), { timeout: 8000 });
+  await app.waitUntil(() => app.shows("id:preview-markdown-view"), { timeout: 8000 });
+  expect(app.shows("id:preview-markdown")).toBe(true);
+  expect(app.shows("id:preview-content")).toBe(false);
+  expect(app.shows("id:markdown-mode-toggle")).toBe(true);
+  expect(app.texts().join("\n")).toContain("Markdown");
+  // 渲染视图里能看到正文文字，而不是原始 markdown 标记。
+  const rendered = app.texts().join("\n");
+  expect(rendered).toContain("Markdown 预览夹具");
+  expect(rendered).toContain("加粗");
+
+  // 切到「源码」：回到只读编辑器，能看到原始 markdown 标记。
+  await app.press("id:preview-mode-source");
+  await app.waitUntil(() => app.shows("id:preview-content"), { timeout: 8000 });
+  expect(app.shows("id:preview-markdown-view")).toBe(false);
+  const source = app.texts().join("\n");
+  expect(source).toContain("# Markdown 预览夹具");
+
+  // 切回「预览」。
+  await app.press("id:preview-mode-rendered");
+  await app.waitUntil(() => app.shows("id:preview-markdown-view"), { timeout: 8000 });
+  expect(app.shows("id:preview-content")).toBe(false);
+
+  // 偏好写入 Storage。
+  await app.wait(300);
+  const saved = JSON.parse(app.storage()["valise.ui.v1"] ?? "{}") as {
+    markdownViewMode?: string;
+  };
+  expect(saved.markdownViewMode).toBe("rendered");
+
+  // 切到源码再打开非 md 文件：普通文本仍走编辑器，不受 md 模式影响。
+  await app.press("id:preview-mode-source");
+  await app.waitUntil(() => app.shows("id:preview-content"), { timeout: 8000 });
+  await app.press("id:result-sample.txt");
+  await app.waitUntil(() => app.texts().join("\n").includes("只读预览"), { timeout: 8000 });
+  expect(app.shows("id:preview-content")).toBe(true);
+  expect(app.shows("id:markdown-mode-toggle")).toBe(false);
+});
+
+test("Markdown 源码偏好跨应用重启保留", async () => {
+  const app = await open("../App.tsx", {
+    ...DESKTOP,
+    storage: {
+      "valise.ui.v1": JSON.stringify({
+        sidebarOpen: true,
+        sidebarWidth: 272,
+        previewWidth: 520,
+        markdownViewMode: "source",
+      }),
+    },
+  });
+  await app.waitFor("id:groups-toggle-all", { timeout: 15000 });
+  await bindPreviewFixture(app);
+  await searchFiles(app, "sample", "sample.md");
+  await app.press("id:result-sample.md");
+  await app.waitUntil(() => app.shows("id:preview-pane"), { timeout: 8000 });
+  // 恢复为源码模式：显示编辑器而非渲染视图。
+  await app.waitUntil(() => app.shows("id:preview-content"), { timeout: 8000 });
+  expect(app.shows("id:preview-markdown-view")).toBe(false);
+  expect(app.texts().join("\n")).toContain("# Markdown 预览夹具");
 });
 
 test("预览面板宽度可拖动调整、限幅并写入布局偏好", async () => {
@@ -114,15 +192,166 @@ test("启动时从布局偏好恢复预览宽度", async () => {
       "valise.ui.v1": JSON.stringify({ sidebarOpen: true, sidebarWidth: 272, previewWidth: 620 }),
     },
   });
-  await app.waitUntil(
-    () => app.texts().includes("分组") && app.texts().some((t) => t.includes("个固定文件夹")),
-    { timeout: 15000 },
-  );
+  await app.waitFor("id:groups-toggle-all", { timeout: 15000 });
   await bindPreviewFixture(app);
   await searchFiles(app, "sample", "sample.txt");
   await app.press("id:result-sample.txt");
   await app.waitUntil(() => app.shows("id:preview-pane"), { timeout: 8000 });
   expect(app.layout("id:preview-pane")!.width).toBe(620);
+});
+
+test("文件夹浏览与搜索合并：左栏目录 / 结果切换、右栏单栏预览与返回文件夹", async () => {
+  const app = await boot();
+  await bindPreviewFixture(app);
+
+  // 从变更模式切到文件名：此前单选了该文件夹，直接进入它的浏览态（左栏当前级 + 右栏下级占位）。
+  await app.press("文件名");
+  await app.waitUntil(() => app.shows("id:browse-pane"), { timeout: 8000 });
+  await app.waitUntil(() => app.shows("id:dir-entry-blob.bin"), { timeout: 8000 });
+  expect(app.shows("id:preview-pane")).toBe(false);
+  expect(app.shows("id:browse-right-pane")).toBe(true);
+  expect(app.shows("id:child-empty")).toBe(true);
+  expect(app.shows("id:dir-pane-left")).toBe(false);
+  expect(app.shows("id:dir-pane-right")).toBe(false);
+  expect(app.shows("id:dir-up")).toBe(true);
+  expect(app.texts().join("\n")).toContain("文件夹 · 5 项");
+
+  // 左栏是单列（条目同 x、y 递增），每项接近整栏宽。
+  const first = app.layout("id:dir-entry-blob.bin")!;
+  const second = app.layout("id:dir-entry-empty.txt")!;
+  const third = app.layout("id:dir-entry-sample.png")!;
+  expect(Math.abs(first.x - second.x) < 3).toBe(true);
+  expect(second.y).toBeGreaterThan(first.y + 10);
+  expect(third.y).toBeGreaterThan(second.y + 10);
+  const browsePane = app.layout("id:browse-pane")!;
+  expect(first.width).toBeGreaterThan(browsePane.width * 0.7);
+
+  // 浏览态单击文件 → 右栏单栏预览，左栏目录条目保留。
+  await app.press("id:dir-entry-sample.txt");
+  await app.waitUntil(() => app.texts().join("\n").includes("只读预览"), { timeout: 8000 });
+  expect(app.shows("id:browse-pane")).toBe(true);
+  expect(app.shows("id:preview-pane")).toBe(true);
+  expect(app.shows("id:preview-content")).toBe(true);
+  expect(app.shows("id:dir-pane-left")).toBe(false);
+  expect(app.texts().join("\n")).toContain("预览命中行标记");
+  expect(app.texts().join("\n")).not.toContain("文件夹 · 4 项。在左侧单击该文件夹条目可进入浏览。");
+
+  // 搜索：左栏切到结果列表，右栏清空；保留浏览目录，可「返回文件夹」。
+  await searchFiles(app, "sample", "sample.txt");
+  await app.waitUntil(() => app.shows("id:result-sample.png"), { timeout: 8000 });
+  expect(app.shows("id:browse-pane")).toBe(false);
+  expect(app.shows("id:preview-pane")).toBe(false);
+  expect(app.shows("id:back-to-folder")).toBe(true);
+
+  // 搜索结果单击：左栏仍是结果列表，右栏单栏预览（无内嵌目录栏）。
+  await app.press("id:result-sample.txt");
+  await app.waitUntil(() => app.shows("id:preview-pane"), { timeout: 8000 });
+  expect(app.shows("id:preview-content")).toBe(true);
+  expect(app.shows("id:result-sample.png")).toBe(true);
+  expect(app.shows("id:dir-pane-left")).toBe(false);
+  expect(app.shows("id:dir-pane-right")).toBe(false);
+
+  // 返回文件夹：退出搜索态，左栏恢复目录条目，右栏清空。
+  await app.press("id:back-to-folder");
+  await app.waitUntil(() => app.shows("id:browse-pane"), { timeout: 8000 });
+  expect(app.shows("id:result-sample.txt")).toBe(false);
+  expect(app.shows("id:preview-pane")).toBe(false);
+
+  // 右键「预览文件夹」重新进入浏览态。
+  await app.rightClick(`id:folder-${FOLDER}`);
+  await app.waitUntil(() => app.texts().includes("预览文件夹"), { timeout: 8000 });
+  await app.press("预览文件夹");
+  await app.waitUntil(() => app.shows("id:dir-entry-sample.png"), { timeout: 8000 });
+  expect(app.shows("id:dir-entry-sample.txt")).toBe(true);
+
+  // 点「上级」进入父目录（仓库根）。
+  await app.press("id:dir-up");
+  await app.waitUntil(() => app.shows("id:dir-entry-src"), { timeout: 8000 });
+  expect(app.shows("id:dir-entry-test-fixtures-preview")).toBe(true);
+
+  // 左栏单击目录 → 左栏保持当前级，右栏展示该子目录的下级内容。
+  await app.press("id:dir-entry-src");
+  await app.waitUntil(() => app.shows("id:child-entry-components"), { timeout: 8000 });
+  expect(app.shows("id:child-entry-theme.ts")).toBe(true);
+  expect(app.shows("id:dir-entry-src")).toBe(true);
+  expect(app.shows("id:dir-up")).toBe(true);
+  expect(app.shows("id:preview-pane")).toBe(false);
+
+  // 右栏单击文件 → 右栏切为文件预览，左栏目录仍在。
+  await app.press("id:child-entry-theme.ts");
+  await app.waitUntil(() => app.texts().join("\n").includes("只读预览"), { timeout: 8000 });
+  expect(app.shows("id:preview-pane")).toBe(true);
+  expect(app.shows("id:preview-content")).toBe(true);
+  expect(app.shows("id:browse-pane")).toBe(true);
+  expect(app.shows("id:dir-up")).toBe(true);
+
+  // 再点左栏目录回到下级列表；右栏单击目录 → 右栏这一级原样上移到左栏，右栏换成它的下级（阶梯式下钻）。
+  await app.press("id:dir-entry-src");
+  await app.waitUntil(() => app.shows("id:child-entry-components"), { timeout: 8000 });
+  const highlightBefore = app.viewStyle("id:dir-entry-components")?.backgroundColor;
+  await app.press("id:child-entry-components");
+  await app.waitUntil(() => app.shows("id:child-entry-Results.tsx"), { timeout: 8000 });
+  // 上移到左栏的那一项保留选中高亮，右栏展示它的下级。
+  const highlightAfter = app.viewStyle("id:dir-entry-components")?.backgroundColor;
+  expect(highlightAfter).toBeTruthy();
+  expect(highlightAfter).not.toBe(highlightBefore);
+  expect(app.shows("id:dir-entry-components")).toBe(true);
+  expect(app.shows("id:dir-entry-theme.ts")).toBe(true);
+  expect(app.shows("id:dir-entry-src")).toBe(false);
+  expect(app.shows("id:child-empty")).toBe(false);
+  expect(app.shows("id:dir-up")).toBe(true);
+  expect(app.shows("id:preview-pane")).toBe(false);
+});
+
+test("浏览态目录条目右键有压缩到 zip，文件条目右键菜单不含", async () => {
+  const app = await boot();
+  await bindPreviewFixture(app);
+  // 进入浏览态（预览文件夹）。
+  await app.rightClick(`id:folder-${FOLDER}`);
+  await app.waitUntil(() => app.texts().includes("预览文件夹"), { timeout: 8000 });
+  await app.press("预览文件夹");
+  await app.waitUntil(() => app.shows("id:dir-entry-sample.png"), { timeout: 8000 });
+
+  // 文件条目右键：无「压缩到 zip」。
+  await app.rightClick("id:dir-entry-sample.txt");
+  await app.wait(400);
+  expect(app.texts()).not.toContain("压缩到 zip");
+
+  // 上一级到仓库根，目录条目右键：出现「压缩到 zip」。
+  await app.press("id:dir-up");
+  await app.waitUntil(() => app.shows("id:dir-entry-src"), { timeout: 8000 });
+  await app.rightClick("id:dir-entry-src");
+  await app.waitUntil(() => app.texts().includes("压缩到 zip"), { timeout: 8000 });
+  expect(app.texts()).toContain("压缩到 zip");
+});
+
+test("浏览态文件 / 目录条目右键都有重命名与删除到回收站入口", async () => {
+  const app = await boot();
+  await bindPreviewFixture(app);
+  await app.rightClick(`id:folder-${FOLDER}`);
+  await app.waitUntil(() => app.texts().includes("预览文件夹"), { timeout: 8000 });
+  await app.press("预览文件夹");
+  await app.waitUntil(() => app.shows("id:dir-entry-sample.txt"), { timeout: 8000 });
+
+  // 文件条目：删除确认框带文件名；取消后条目仍在。
+  await app.rightClick("id:dir-entry-sample.txt");
+  await app.waitUntil(() => app.texts().includes("删除到回收站…"), { timeout: 8000 });
+  expect(app.texts()).toContain("重命名…");
+  await app.press("删除到回收站…");
+  await app.waitUntil(
+    () => app.texts().some((t) => t.includes("确定要把「sample.txt」移到回收站吗")),
+    { timeout: 8000 },
+  );
+  await app.press("id:dialog-cancel");
+  await app.waitUntil(() => app.shows("id:dir-entry-sample.txt"), { timeout: 8000 });
+
+  // 目录条目：压缩 + 重命名 + 删除都在。
+  await app.press("id:dir-up");
+  await app.waitUntil(() => app.shows("id:dir-entry-src"), { timeout: 8000 });
+  await app.rightClick("id:dir-entry-src");
+  await app.waitUntil(() => app.texts().includes("压缩到 zip"), { timeout: 8000 });
+  expect(app.texts()).toContain("重命名…");
+  expect(app.texts()).toContain("删除到回收站…");
 });
 
 test("二进制与空文件显示占位说明", async () => {

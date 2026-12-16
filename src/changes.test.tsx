@@ -15,14 +15,19 @@ import {
 const GIT_FIXTURE = "C:\\Users\\92512\\Documents\\dev\\Valise\\test-fixtures-vcs\\git-demo";
 const SVN_FIXTURE = "C:\\Users\\92512\\Documents\\dev\\Valise\\test-fixtures-vcs\\svn-demo";
 
-/** 绑定夹具仓库（仓库层级弹窗默认全选确认），并只选中它作为搜索范围。 */
-async function bindAndScope(app: TestApp, path: string, folderName: string) {
+/** 绑定夹具仓库（仓库层级弹窗默认全选确认），但先不选中文件夹。 */
+async function bindOnly(app: TestApp, path: string, folderName: string) {
   await addPathViaMenu(app, "default", path);
   await confirmRepoPickIfAny(app);
   await app.waitUntil(() => !app.texts().includes("手动添加文件夹"), { timeout: 12000 });
   await app.waitUntil(() => app.texts().some((t) => t.includes(folderName)), {
     timeout: 12000,
   });
+}
+
+/** 绑定夹具仓库（仓库层级弹窗默认全选确认），并只选中它作为搜索范围。 */
+async function bindAndScope(app: TestApp, path: string, folderName: string) {
+  await bindOnly(app, path, folderName);
   await app.press(`id:folder-${folderName}`);
   await app.waitUntil(() => app.texts().join("\n").includes(`选中文件夹：${folderName}`), {
     timeout: 8000,
@@ -114,6 +119,10 @@ test("变更模式：历史提交列表、历史 diff 与折叠", async () => {
 
   // 自动选中最新提交里的第一个文件（app.txt），展示它在那次提交里的 diff。
   await app.waitUntil(() => app.texts().join("\n").includes("+world"), { timeout: 15000 });
+  // 历史页只读：不出现暂存类按钮与提交入口。
+  expect(app.shows("id:vcs-stage")).toBe(false);
+  expect(app.shows("id:vcs-unstage")).toBe(false);
+  expect(app.shows("id:vcs-commit")).toBe(false);
 
   // 点击提交头折叠：该提交下的文件行消失，其它提交仍在。
   await app.press("second commit");
@@ -138,6 +147,64 @@ test("变更模式：svn 工作区状态与 diff", async () => {
   // 点修改过的 readme.txt → 工作区 diff 显示新增行。
   await app.press("id:vcs-row-readme.txt");
   await app.waitUntil(() => app.texts().join("\n").includes("+svn change"), { timeout: 15000 });
+
+  // svn 无暂存区 / 无提交入口：右键只有还原与从版本库删除。
+  await app.rightClick("id:vcs-row-readme.txt");
+  await app.waitUntil(() => app.texts().includes("还原更改…"), { timeout: 8000 });
+  const menuTexts = app.texts();
+  expect(menuTexts).toContain("从版本库删除…");
+  expect(menuTexts).not.toContain("暂存");
+  expect(menuTexts).not.toContain("取消暂存");
+  expect(app.shows("id:vcs-commit")).toBe(false);
+  await app.keyboard.press("escape");
+});
+
+test("变更模式：右键工作区入口、暂存 / 取消暂存刷新与丢弃确认", async () => {
+  const app = await boot();
+  await bindAndScope(app, GIT_FIXTURE, "git-demo");
+  await app.press("变更");
+  await app.waitUntil(() => app.texts().join("\n").includes("3 个文件有修改"), { timeout: 20000 });
+  await app.waitUntil(() => app.texts().includes("提交(1)"), { timeout: 8000 });
+  await app.waitUntil(() => app.texts().join("\n").includes("+line3"), { timeout: 15000 });
+
+  // 右键未暂存修改：出现暂存 / 丢弃更改…
+  await app.rightClick("id:vcs-row-app.txt");
+  await app.waitUntil(() => app.texts().includes("丢弃更改…"), { timeout: 8000 });
+  let texts = app.texts();
+  expect(texts).toContain("暂存");
+  expect(texts).toContain("丢弃更改…");
+  // 点丢弃：弹出确认框，文案含文件名；取消后不执行、diff 保持。
+  await app.press("丢弃更改…");
+  await app.waitUntil(
+    () => app.texts().some((t) => t.includes("确定要丢弃「app.txt」")),
+    { timeout: 8000 },
+  );
+  expect(app.shows("id:dialog-cancel")).toBe(true);
+  expect(app.shows("id:dialog-confirm")).toBe(true);
+  await app.press("id:dialog-cancel");
+  await app.waitUntil(
+    () => !app.texts().some((t) => t.includes("确定要丢弃「app.txt」")),
+    { timeout: 8000 },
+  );
+  expect(app.texts().join("\n")).toContain("+line3");
+
+  // 用 diff 头部「暂存」：提交计数 1 → 2，并出现「取消暂存」。
+  await app.press("id:vcs-stage");
+  await app.waitUntil(() => app.texts().includes("提交(2)"), { timeout: 10000 });
+  await app.waitUntil(() => app.shows("id:vcs-unstage"), { timeout: 8000 });
+  // 取消暂存：恢复原状态（提交计数回到 1，工作区仍有 +line3）。
+  await app.press("id:vcs-unstage");
+  await app.waitUntil(() => app.texts().includes("提交(1)"), { timeout: 10000 });
+  await app.waitUntil(() => app.shows("id:vcs-stage"), { timeout: 8000 });
+  await app.waitUntil(() => app.texts().join("\n").includes("+line3"), { timeout: 15000 });
+
+  // 提交入口：提交(1) 可打开提交说明弹窗（不实际提交，Esc 关闭）。
+  await app.press("id:vcs-commit");
+  await app.waitUntil(() => app.shows("id:prompt-input"), { timeout: 8000 });
+  expect(app.texts()).toContain("提交更改");
+  expect(app.texts().join("\n")).toContain("已暂存 1 个文件");
+  await app.press("取消");
+  await app.waitUntil(() => !app.shows("id:prompt-input"), { timeout: 8000 });
 });
 
 test("变更模式：diff 预览宽度可拖动调整、限幅并写入布局偏好", async () => {
@@ -195,4 +262,55 @@ test("启动时从布局偏好恢复 diff 宽度", async () => {
   await app.press("变更");
   await app.waitUntil(() => app.texts().join("\n").includes("3 个文件有修改"), { timeout: 20000 });
   expect(app.layout("id:vcs-diff-pane")!.width).toBe(620);
+});
+
+test("变更模式默认不加载全部：空态引导、选中文件夹才展示、范围可清空与显式全部", async () => {
+  const app = await boot();
+  await bindOnly(app, GIT_FIXTURE, "git-demo");
+
+  // 默认在变更模式且未选文件夹：显示引导，不铺全部变更。
+  expect(app.shows("id:vcs-guide")).toBe(true);
+  expect(app.shows("id:vcs-show-all")).toBe(true);
+  expect(app.texts().join("\n")).not.toContain("个文件有修改");
+
+  // 点击引导里的仓库快捷入口：只加载该文件夹的变更。
+  await app.press("id:vcs-guide-folder-git-demo");
+  await app.waitUntil(() => app.texts().join("\n").includes("3 个文件有修改"), { timeout: 20000 });
+  expect(app.shows("id:vcs-guide")).toBe(false);
+  expect(app.texts().join("\n")).toContain("选中文件夹：git-demo");
+
+  // 再次普通点击同一文件夹：不再反选，保持选中与列表。
+  await app.press("id:folder-git-demo");
+  await app.wait(500);
+  expect(app.texts().join("\n")).toContain("选中文件夹：git-demo");
+  expect(app.texts().join("\n")).toContain("3 个文件有修改");
+
+  // 范围胶囊的 × 清空范围：回到空态引导并清空列表。
+  await app.press("id:scope-clear");
+  await app.waitUntil(() => app.shows("id:vcs-guide"), { timeout: 8000 });
+  expect(app.texts().join("\n")).not.toContain("个文件有修改");
+
+  // 空态引导里的「查看全部变更」显式触发全量加载（本地配置可能绑定了多个仓库，只断言进入列表态）。
+  await app.press("id:vcs-show-all");
+  await app.waitUntil(() => app.texts().join("\n").includes("个文件有修改"), { timeout: 30000 });
+  expect(app.shows("id:vcs-guide")).toBe(false);
+  expect(app.texts().join("\n")).toContain("范围：全部文件夹");
+});
+
+test("变更模式：Shift 连选多个文件夹刷新为多个文件夹的变更", async () => {
+  const app = await boot();
+  await bindOnly(app, GIT_FIXTURE, "git-demo");
+  await bindOnly(app, SVN_FIXTURE, "svn-demo");
+
+  await app.press("id:folder-git-demo");
+  await app.waitUntil(() => app.texts().join("\n").includes("3 个文件有修改"), { timeout: 20000 });
+
+  // Shift 连选到 svn-demo：范围变为多个文件夹并刷新（旧实现 Shift 分支漏调刷新）。
+  await app.keyboard.down("shift");
+  await app.press("id:folder-svn-demo");
+  await app.keyboard.up("shift");
+  await app.waitUntil(() => app.texts().join("\n").includes("readme.txt"), { timeout: 20000 });
+  const texts = app.texts().join("\n");
+  expect(texts).toMatch(/选中 \d+ 个文件夹/);
+  expect(texts).toContain("app.txt");
 });
