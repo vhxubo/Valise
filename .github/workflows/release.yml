@@ -1,0 +1,120 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: write
+
+env:
+  GH_TOKEN: ${{ github.token }}
+
+jobs:
+  release:
+    runs-on: windows-latest
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Setup Rust
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Rust builds
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: |
+            . -> target
+            ext/valise-native -> ext/valise-native/target
+            .nsh/rust -> .nsh/rust/target
+
+      - name: Setup nsh
+        uses: native-shell/setup-nsh@v1
+        with:
+          # Valise requires nsh >= 0.8.0; pin the same version as local builds.
+          version: v0.8.1
+
+      - name: Validate tag and prepare notes
+        id: meta
+        shell: bash
+        run: |
+          set -euo pipefail
+          TAG="$GITHUB_REF_NAME"
+          VERSION="$(node -p "require('./nsh.json').version")"
+          BUILD="$(node -p "require('./nsh.json').build")"
+          if [ "$TAG" != "v$VERSION" ]; then
+            echo "::error::tag $TAG does not match nsh.json version $VERSION (expected v$VERSION)"
+            exit 1
+          fi
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          echo "build=$BUILD" >> "$GITHUB_OUTPUT"
+          PREV="$(git describe --tags --abbrev=0 "$TAG^" 2>/dev/null || true)"
+          if [ -n "$PREV" ]; then
+            RANGE="$PREV..$TAG"
+          else
+            RANGE="$TAG"
+          fi
+          git log --no-merges --pretty=format:'- %s' "$RANGE" > release-notes.md
+          if [ ! -s release-notes.md ]; then
+            echo '- Initial release' > release-notes.md
+          fi
+
+      - name: Check
+        shell: bash
+        run: nsh check
+
+      - name: Build bundle
+        shell: bash
+        run: nsh build --release
+
+      - name: Package Windows app
+        id: package
+        shell: bash
+        run: |
+          set -euo pipefail
+          VERSION="${{ steps.meta.outputs.version }}"
+          BUILD="${{ steps.meta.outputs.build }}"
+          nsh package --target windows -o dist --app-version "$VERSION" --build "$BUILD"
+          ARCHIVE="dist/Valise-${VERSION}-windows-x86_64.zip"
+          test -f "$ARCHIVE" || { echo "::error::missing update archive $ARCHIVE"; exit 1; }
+          echo "archive=$ARCHIVE" >> "$GITHUB_OUTPUT"
+
+      - name: Write update manifest
+        shell: bash
+        run: |
+          set -euo pipefail
+          TAG="${{ steps.meta.outputs.tag }}"
+          nsh update-manifest "${{ steps.package.outputs.archive }}" \
+            --notes release-notes.md \
+            --base-url "https://github.com/${GITHUB_REPOSITORY}/releases/download/${TAG}" \
+            -o dist
+          test -f dist/latest.json || { echo "::error::missing dist/latest.json"; exit 1; }
+
+      - name: Publish release with gh
+        shell: bash
+        run: |
+          set -euo pipefail
+          TAG="${{ steps.meta.outputs.tag }}"
+          VERSION="${{ steps.meta.outputs.version }}"
+          ASSETS=(
+            "dist/Valise.zip"
+            "${{ steps.package.outputs.archive }}"
+            "dist/latest.json"
+          )
+          for extra in dist/Valise-setup.exe dist/Valise-single.exe dist/Valise.iss; do
+            if [ -f "$extra" ]; then ASSETS+=("$extra"); fi
+          done
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" "${ASSETS[@]}" --clobber
+            gh release edit "$TAG" --title "Valise $VERSION" --notes-file release-notes.md
+          else
+            gh release create "$TAG" "${ASSETS[@]}" \
+              --title "Valise $VERSION" \
+              --notes-file release-notes.md \
+              --verify-tag
+          fi

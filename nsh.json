@@ -1,9 +1,12 @@
 {
   "name": "Valise",
   "id": "com.vhxubo.valise",
-  "version": "1.0.0",
+  "version": "0.1.0",
   "build": 1,
   "singleInstance": true,
+  "updater": {
+    "github": "vhxubo/Valise"
+  },
   "dependencies": {
     "valise-native": {
       "path": "ext/valise-native"
