@@ -17,6 +17,8 @@ export interface ChangeSection {
   title: string;
   subtitle: string;
   repoKind: string;
+  /** 所属固定文件夹的绝对路径（用于根目录右键压缩 / 打开等操作）。 */
+  rootPath: string;
   count: number;
   changes: VcsChange[];
 }
@@ -83,6 +85,7 @@ export function buildChangeSections(
         title: c.rootName,
         subtitle: `${c.groupName} · ${c.repoKind}`,
         repoKind: c.repoKind,
+        rootPath: c.rootPath,
         count: 0,
         changes: [],
       };

@@ -2,10 +2,11 @@
 
 import { Scroll, Text, View } from "nsh";
 import { ContextMenu, MenuItem, ResizablePanel, ResizablePanelGroup } from "nsh/base";
-import type { CustomMenu, VcsChange } from "valise-native";
+import type { VcsChange } from "valise-native";
 
 import {
   activeGroups,
+  askTrashPath,
   cancelVcs,
   clearVcsStatusFilter,
   config,
@@ -17,10 +18,10 @@ import {
   openCommitDialog,
   openElevated,
   openInPowerShell,
+  openPath,
   openVcsChange,
   query,
   reveal,
-  runCustomMenu,
   selectAllFolders,
   selectFolder,
   selectVcsChange,
@@ -56,10 +57,17 @@ import {
   viewMode,
   zipDir,
 } from "../store";
-import { cls, formatElapsed, isDoubleClick, shortPath } from "../ui";
+import { cls, fileNameOf, formatElapsed, isDoubleClick, shortPath } from "../ui";
 import { AgentMenu } from "./AgentMenu";
 import { FileIcon } from "./FileIcon";
 import { GLYPH, IconBadge, IconButton } from "./IconButton";
+import {
+  CopyMoreMenu,
+  CustomMenusMenu,
+  MenuSection,
+  OpenWithMenu,
+  useMenuLater,
+} from "./Menus";
 import { TreeGuides } from "./Tree";
 import { ZoomControl } from "./ZoomControl";
 import { vcsRowMenu, type ChangeTreeRow, type DiffLineKind, type VcsRowMenuItem } from "../vcs";
@@ -131,16 +139,26 @@ const pressState = { at: 0, key: "" };
 /** 一条文件变更行（工作区 / 历史共用）：单击看 diff，双击打开，右键更多操作。 */
 function ChangeRow(props: { change: () => VcsChange; guides?: number }) {
   const c = props.change;
-  const customMenus = (): CustomMenu[] =>
-    (config()?.menus ?? []).filter((m) => m.enabled && m.target === "file");
+  const later = useMenuLater();
   const selected = () => isVcsSelected(c());
   const rowKey = () => `${c().commitId}:${c().path}`;
   const rowActions = (): VcsRowMenuItem[] =>
     vcsTab() === "worktree" ? vcsRowMenu(c(), c().repoKind) : [];
+  const canCommitStaged = () =>
+    vcsTab() === "worktree" &&
+    c().repoKind.toLowerCase() === "git" &&
+    rowActions().some((i) => i.action === "unstage");
+  // 工作区里仍存在于磁盘的文件 / 文件夹：支持直接移到回收站（未跟踪项的「删除文件…」已在版本控制区）。
+  const canTrash = () =>
+    !c().commitId &&
+    c().status !== "D" &&
+    c().status !== "!" &&
+    !rowActions().some((i) => i.action === "delete");
 
   return (
     <ContextMenu
       popupClass={POPUP}
+      onClose={later.flush}
       onOpenChange={(e) => {
         if (e.open && !isVcsSelected(c())) selectVcsChange(c());
       }}
@@ -179,6 +197,9 @@ function ChangeRow(props: { change: () => VcsChange; guides?: number }) {
         </View>
       }
     >
+      {!c().commitId ? <MenuSection title="协作" /> : null}
+      {!c().commitId ? <AgentMenu itemClass={ITEM} paths={() => [c().path]} /> : null}
+      {rowActions().length > 0 ? <MenuSection title="版本控制" /> : null}
       <Each of={rowActions()}>
         {(item) => (
           <MenuItem
@@ -197,46 +218,63 @@ function ChangeRow(props: { change: () => VcsChange; guides?: number }) {
           </MenuItem>
         )}
       </Each>
+      {canCommitStaged() ? (
+        <MenuItem class={ITEM} onSelect={() => later.set(() => openCommitDialog())}>
+          <Text class="text-(length:--z-12)">提交已暂存更改…</Text>
+        </MenuItem>
+      ) : null}
+      <MenuSection title="打开" />
       <MenuItem class={ITEM} onSelect={() => openVcsChange(c())}>
         <Text class="text-(length:--z-12)">打开</Text>
       </MenuItem>
       <MenuItem class={ITEM} onSelect={() => openInPowerShell(c().path)}>
         <Text class="text-(length:--z-12)">PowerShell 打开</Text>
       </MenuItem>
-      {!c().commitId ? <AgentMenu itemClass={ITEM} paths={() => [c().path]} /> : null}
       <MenuItem class={ITEM} onSelect={() => openElevated(c().path)}>
         <Text class="text-(length:--z-12)">管理员打开（白名单校验）</Text>
       </MenuItem>
       <MenuItem class={ITEM} onSelect={() => reveal(c().path)}>
         <Text class="text-(length:--z-12)">打开所在目录</Text>
       </MenuItem>
+      <OpenWithMenu path={() => c().path} isDir={() => false} itemClass={ITEM} />
+      <MenuSection title="复制" />
       <MenuItem class={ITEM} onSelect={() => copyPath(c().path)}>
         <Text class="text-(length:--z-12)">复制路径</Text>
       </MenuItem>
-      <Each of={customMenus()}>
-        {(m) => (
-          <MenuItem
-            class={ITEM}
-            onSelect={() =>
-              runCustomMenu(
-                m().id,
-                "file",
-                c().path,
-                c().groupName,
-                c().rootName,
-                0,
-              )
-            }
-          >
-            <Text class="text-(length:--z-12)">{m().label}</Text>
-          </MenuItem>
-        )}
-      </Each>
+      <CopyMoreMenu
+        path={() => c().path}
+        name={() => c().name}
+        relativePath={() => c().relativePath}
+        itemClass={ITEM}
+        extra={() =>
+          c().oldPath
+            ? [{ label: "复制旧路径", text: c().oldPath, done: "已复制旧路径" }]
+            : []
+        }
+      />
       {c().commitId ? (
         <MenuItem class={ITEM} onSelect={() => copyText(c().commitId, "已复制提交 ID")}>
           <Text class="text-(length:--z-12)">复制提交 ID</Text>
         </MenuItem>
       ) : null}
+      {canTrash() ? (
+        <>
+          <MenuSection title="文件" />
+          <MenuItem
+            class={ITEM}
+            onSelect={() => later.set(() => askTrashPath(c().path, c().name))}
+          >
+            <Text class="text-(length:--z-12) text-destructive">删除到回收站…</Text>
+          </MenuItem>
+        </>
+      ) : null}
+      <CustomMenusMenu
+        target="file"
+        path={() => c().path}
+        groupName={() => c().groupName}
+        folderName={() => c().rootName}
+        itemClass={ITEM}
+      />
     </ContextMenu>
   );
 }
@@ -244,6 +282,7 @@ function ChangeRow(props: { change: () => VcsChange; guides?: number }) {
 /** 变更文件树里的目录行（点击折叠 / 展开，右键目录操作）。 */
 function ChangeTreeDirRow(props: { node: () => ChangeTreeRow }) {
   const n = props.node;
+  const later = useMenuLater();
   const row = (
     <View class="flex-row items-stretch" style={{ minWidth: 0 }}>
       {n().depth > 0 ? <TreeGuides count={n().depth} /> : null}
@@ -267,19 +306,45 @@ function ChangeTreeDirRow(props: { node: () => ChangeTreeRow }) {
   // 没有绝对路径（后端未给 rootPath）时不挂右键菜单，避免对空路径执行目录操作。
   if (!n().path) return row;
   return (
-    <ContextMenu popupClass={POPUP} trigger={row}>
+    <ContextMenu popupClass={POPUP} onClose={later.flush} trigger={row}>
+      <MenuSection title="协作" />
+      <AgentMenu itemClass={ITEM} paths={() => [n().path]} />
+      <MenuSection title="打开" />
       <MenuItem class={ITEM} onSelect={() => openInPowerShell(n().path)}>
         <Text class="text-(length:--z-12)">PowerShell 打开</Text>
-      </MenuItem>
-      <MenuItem class={ITEM} onSelect={() => void zipDir(n().path)}>
-        <Text class="text-(length:--z-12)">压缩到 zip</Text>
       </MenuItem>
       <MenuItem class={ITEM} onSelect={() => reveal(n().path)}>
         <Text class="text-(length:--z-12)">打开所在目录</Text>
       </MenuItem>
+      <OpenWithMenu path={() => n().path} isDir={() => true} itemClass={ITEM} />
+      <MenuSection title="复制" />
       <MenuItem class={ITEM} onSelect={() => copyPath(n().path)}>
         <Text class="text-(length:--z-12)">复制路径</Text>
       </MenuItem>
+      <CopyMoreMenu
+        path={() => n().path}
+        name={() => fileNameOf(n().path)}
+        itemClass={ITEM}
+      />
+      <MenuSection title="文件" />
+      <MenuItem class={ITEM} onSelect={() => void zipDir(n().path)}>
+        <Text class="text-(length:--z-12)">压缩到 zip</Text>
+      </MenuItem>
+      {vcsTab() === "worktree" ? (
+        <MenuItem
+          class={ITEM}
+          onSelect={() => later.set(() => askTrashPath(n().path, fileNameOf(n().path)))}
+        >
+          <Text class="text-(length:--z-12) text-destructive">删除到回收站…</Text>
+        </MenuItem>
+      ) : null}
+      <CustomMenusMenu
+        target="folder"
+        path={() => n().path}
+        groupName={() => ""}
+        folderName={() => fileNameOf(n().path)}
+        itemClass={ITEM}
+      />
     </ContextMenu>
   );
 }
@@ -372,30 +437,76 @@ function WorktreeList() {
         <Each of={vcsWorktreeSections()}>
           {(s) => (
             <View class="mb-(--z-4)">
-              <View class="flex-row items-center gap-(--z-6) px-(--z-6) py-(--z-4)" style={{ minWidth: 0 }}>
-                <View
-                  class={cls(
-                    "shrink-0 rounded-(--z-4) px-(--z-4) py-px",
-                    s().repoKind === "git" ? "bg-warning/15" : "bg-primary/10",
-                  )}
-                >
-                  <Text
-                    class={cls(
-                      "text-(length:--z-9) font-semibold uppercase",
-                      s().repoKind === "git" ? "text-warning" : "text-primary",
-                    )}
+              <ContextMenu
+                popupClass={POPUP}
+                trigger={
+                  <View
+                    testID={`vcs-root-${s().title}`}
+                    class="flex-row items-center gap-(--z-6) px-(--z-6) py-(--z-4)"
+                    tooltip={tip(s().rootPath)}
+                    style={{ minWidth: 0 }}
                   >
-                    {s().repoKind}
-                  </Text>
-                </View>
-                <Text class="shrink-0 text-(length:--z-11) font-semibold text-foreground truncate">
-                  {s().title}
-                </Text>
-                <Text class="flex-1 text-(length:--z-10) text-muted-foreground truncate">{s().subtitle}</Text>
-                <View class="shrink-0 rounded-full bg-primary/10 px-(--z-6) py-px">
-                  <Text class="text-(length:--z-9) font-medium text-primary">{s().count}</Text>
-                </View>
-              </View>
+                    <View
+                      class={cls(
+                        "shrink-0 rounded-(--z-4) px-(--z-4) py-px",
+                        s().repoKind === "git" ? "bg-warning/15" : "bg-primary/10",
+                      )}
+                    >
+                      <Text
+                        class={cls(
+                          "text-(length:--z-9) font-semibold uppercase",
+                          s().repoKind === "git" ? "text-warning" : "text-primary",
+                        )}
+                      >
+                        {s().repoKind}
+                      </Text>
+                    </View>
+                    <Text class="shrink-0 text-(length:--z-11) font-semibold text-foreground truncate">
+                      {s().title}
+                    </Text>
+                    <Text class="flex-1 text-(length:--z-10) text-muted-foreground truncate">
+                      {s().subtitle}
+                    </Text>
+                    <View class="shrink-0 rounded-full bg-primary/10 px-(--z-6) py-px">
+                      <Text class="text-(length:--z-9) font-medium text-primary">{s().count}</Text>
+                    </View>
+                  </View>
+                }
+              >
+                <MenuSection title="协作" />
+                <AgentMenu itemClass={ITEM} paths={() => [s().rootPath]} />
+                <MenuSection title="打开" />
+                <MenuItem class={ITEM} onSelect={() => openPath(s().rootPath)}>
+                  <Text class="text-(length:--z-12)">打开（资源管理器）</Text>
+                </MenuItem>
+                <MenuItem class={ITEM} onSelect={() => openInPowerShell(s().rootPath)}>
+                  <Text class="text-(length:--z-12)">PowerShell 打开</Text>
+                </MenuItem>
+                <MenuItem class={ITEM} onSelect={() => reveal(s().rootPath)}>
+                  <Text class="text-(length:--z-12)">打开所在目录</Text>
+                </MenuItem>
+                <OpenWithMenu path={() => s().rootPath} isDir={() => true} itemClass={ITEM} />
+                <MenuSection title="复制" />
+                <MenuItem class={ITEM} onSelect={() => copyPath(s().rootPath)}>
+                  <Text class="text-(length:--z-12)">复制路径</Text>
+                </MenuItem>
+                <CopyMoreMenu
+                  path={() => s().rootPath}
+                  name={() => s().title}
+                  itemClass={ITEM}
+                />
+                <MenuSection title="文件" />
+                <MenuItem class={ITEM} onSelect={() => void zipDir(s().rootPath)}>
+                  <Text class="text-(length:--z-12)">压缩到 zip</Text>
+                </MenuItem>
+                <CustomMenusMenu
+                  target="folder"
+                  path={() => s().rootPath}
+                  groupName={() => ""}
+                  folderName={() => s().title}
+                  itemClass={ITEM}
+                />
+              </ContextMenu>
               <View class="gap-0">
                 {viewMode() === "tree" ? (
                   <Each of={s().treeRows}>{(t) => <ChangeTreeItem node={t} />}</Each>
@@ -441,31 +552,68 @@ function HistoryList() {
             const collapsed = () => !!vcsCollapsedCommits()[c().id];
             return (
               <View class="mb-(--z-6) rounded-(--z-8) border border-border bg-card" style={{ minWidth: 0 }}>
-                <View
-                  testID={`vcs-commit-${c().shortId}`}
-                  class="flex-row items-start gap-(--z-4) rounded-t-(--z-8) px-(--z-6) py-(--z-4) hover:bg-accent/50"
-                  onPress={() => toggleVcsCommit(c().id)}
-                >
-                  <Text class="mt-(--z-2) w-(--z-10) text-(length:--z-10) text-muted-foreground">
-                    {collapsed() ? "▸" : "▾"}
-                  </Text>
-                  <View class="gap-(--z-2)" style={{ flex: 1, minWidth: 0 }}>
-                    <View class="flex-row items-center gap-(--z-4)" style={{ minWidth: 0 }}>
-                      <View class="shrink-0 rounded-(--z-4) bg-primary/10 px-(--z-4) py-px">
-                        <Text class="font-mono text-(length:--z-9) font-medium text-primary">
-                          {c().shortId}
+                <ContextMenu
+                  popupClass={POPUP}
+                  trigger={
+                    <View
+                      testID={`vcs-commit-${c().shortId}`}
+                      class="flex-row items-start gap-(--z-4) rounded-t-(--z-8) px-(--z-6) py-(--z-4) hover:bg-accent/50"
+                      onPress={() => toggleVcsCommit(c().id)}
+                    >
+                      <Text class="mt-(--z-2) w-(--z-10) text-(length:--z-10) text-muted-foreground">
+                        {collapsed() ? "▸" : "▾"}
+                      </Text>
+                      <View class="gap-(--z-2)" style={{ flex: 1, minWidth: 0 }}>
+                        <View class="flex-row items-center gap-(--z-4)" style={{ minWidth: 0 }}>
+                          <View class="shrink-0 rounded-(--z-4) bg-primary/10 px-(--z-4) py-px">
+                            <Text class="font-mono text-(length:--z-9) font-medium text-primary">
+                              {c().shortId}
+                            </Text>
+                          </View>
+                          <Text class="flex-1 text-(length:--z-11) font-medium text-foreground truncate">
+                            {c().message || "（无提交说明）"}
+                          </Text>
+                        </View>
+                        <Text class="text-(length:--z-10) text-muted-foreground truncate">
+                          {c().author || "未知作者"} · {formatTimestamp(c().timestamp)} · {c().files.length}{" "}
+                          个文件
                         </Text>
                       </View>
-                      <Text class="flex-1 text-(length:--z-11) font-medium text-foreground truncate">
-                        {c().message || "（无提交说明）"}
-                      </Text>
                     </View>
-                    <Text class="text-(length:--z-10) text-muted-foreground truncate">
-                      {c().author || "未知作者"} · {formatTimestamp(c().timestamp)} · {c().files.length}{" "}
-                      个文件
-                    </Text>
-                  </View>
-                </View>
+                  }
+                >
+                  <MenuSection title="提交" />
+                  <MenuItem class={ITEM} onSelect={() => toggleVcsCommit(c().id)}>
+                    <Text class="text-(length:--z-12)">{collapsed() ? "展开提交" : "折叠提交"}</Text>
+                  </MenuItem>
+                  <MenuSection title="复制" />
+                  <MenuItem class={ITEM} onSelect={() => void copyText(c().id, "已复制提交 ID")}>
+                    <Text class="text-(length:--z-12)">复制提交 ID</Text>
+                  </MenuItem>
+                  <MenuItem class={ITEM} onSelect={() => void copyText(c().shortId, "已复制短提交 ID")}>
+                    <Text class="text-(length:--z-12)">复制短提交 ID</Text>
+                  </MenuItem>
+                  <MenuItem class={ITEM} onSelect={() => void copyText(c().message || "", "已复制提交说明")}>
+                    <Text class="text-(length:--z-12)">复制提交说明</Text>
+                  </MenuItem>
+                  <MenuItem class={ITEM} onSelect={() => void copyText(c().author || "", "已复制作者")}>
+                    <Text class="text-(length:--z-12)">复制作者</Text>
+                  </MenuItem>
+                  <MenuItem
+                    class={ITEM}
+                    disabled={c().files.length === 0}
+                    onSelect={() =>
+                      void copyText(
+                        c()
+                          .files.map((f) => f.path)
+                          .join("\n"),
+                        `已复制 ${c().files.length} 个文件路径`,
+                      )
+                    }
+                  >
+                    <Text class="text-(length:--z-12)">复制修改文件路径</Text>
+                  </MenuItem>
+                </ContextMenu>
                 {collapsed() ? null : (
                   <View class="gap-0 border-t border-border px-(--z-4) py-(--z-4)">
                     {viewMode() === "tree" ? (

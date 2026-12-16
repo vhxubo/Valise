@@ -371,6 +371,40 @@ impl Valise {
         .await
     }
 
+    /// 强制用系统默认关联程序打开（忽略「打开程序」设置；文件夹交给资源管理器）。
+    pub async fn open_with_default(path: String) -> Result<ActionOutcome, String> {
+        off(move || shell::open_with_default(&path)).await
+    }
+
+    /// 强制用 winc 打开（忽略「打开程序」设置；文件夹交给资源管理器）。
+    pub async fn open_with_winc(path: String) -> Result<ActionOutcome, String> {
+        off(move || {
+            let cfg = config::load()?;
+            shell::open_with_winc(&cfg.settings, &path)
+        })
+        .await
+    }
+
+    /// 在独立的命令提示符窗口打开路径所在目录（文件取父目录）。
+    pub async fn open_in_cmd(path: String) -> Result<ActionOutcome, String> {
+        off(move || shell::open_in_cmd(&path)).await
+    }
+
+    /// 打开系统「打开方式」选择对话框（仅文件）。
+    pub async fn open_with_dialog(path: String) -> Result<ActionOutcome, String> {
+        off(move || shell::open_with_dialog(&path)).await
+    }
+
+    /// 打开文件 / 文件夹的系统「属性」对话框。
+    pub async fn show_properties(path: String) -> Result<ActionOutcome, String> {
+        off(move || shell::show_properties(&path)).await
+    }
+
+    /// 把一批文件 / 文件夹放入系统剪贴板（`CF_HDROP`，可直接粘贴到资源管理器）。
+    pub async fn copy_files_to_clipboard(paths: Vec<String>) -> Result<ActionOutcome, String> {
+        off(move || shell::copy_files_to_clipboard(&paths)).await
+    }
+
     /// 打开所在目录（文件则选中它）。
     pub async fn reveal(path: String) -> Result<ActionOutcome, String> {
         off(move || shell::reveal(&path)).await

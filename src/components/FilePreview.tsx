@@ -5,7 +5,7 @@
  */
 
 import { Image, Scroll, Text, View, signal } from "nsh";
-import { ContextMenu, Editor, MenuItem, TextView } from "nsh/base";
+import { ContextMenu, Editor, TextView } from "nsh/base";
 import type { EditorRef } from "nsh/base";
 import type { DirEntry, FilePreview } from "valise-native";
 
@@ -29,6 +29,8 @@ import {
   isMarkdownPreview,
   markdownViewMode,
   mode,
+  openElevated,
+  openInPowerShell,
   openPath,
   previewData,
   previewLoading,
@@ -44,6 +46,14 @@ import { formatTimestamp } from "../vcs";
 import { AgentMenu } from "./AgentMenu";
 import { FileIcon, FolderIcon } from "./FileIcon";
 import { GLYPH, IconButton } from "./IconButton";
+import {
+  CopyMoreMenu,
+  CustomMenusMenu,
+  MenuAction,
+  MenuSection,
+  OpenWithMenu,
+  useMenuLater,
+} from "./Menus";
 import { tip } from "../tip";
 
 const DIR_MENU_ITEM =
@@ -264,21 +274,73 @@ function DirEntryRow(props: {
       onClose={later.flush}
       trigger={row}
     >
+      <MenuSection title="协作" />
       <AgentMenu itemClass={DIR_MENU_ITEM} paths={() => [e().path]} />
-      <MenuItem class={DIR_MENU_ITEM} onSelect={() => later.set(() => askRename(e().path, e().name))}>
-        <Text class="text-(length:--z-12)">重命名…</Text>
-      </MenuItem>
-      <MenuItem
-        class={DIR_MENU_ITEM_DANGER}
-        onSelect={() => later.set(() => askTrashPath(e().path, e().name))}
-      >
-        <Text class="text-(length:--z-12)">删除到回收站…</Text>
-      </MenuItem>
-      {e().isDir ? (
-        <MenuItem class={DIR_MENU_ITEM} onSelect={() => void zipDir(e().path)}>
-          <Text class="text-(length:--z-12)">压缩到 zip</Text>
-        </MenuItem>
+      <MenuSection title="打开" />
+      <MenuAction
+        itemClass={DIR_MENU_ITEM}
+        label="打开"
+        onSelect={() => openPath(e().path)}
+      />
+      <MenuAction
+        itemClass={DIR_MENU_ITEM}
+        label="打开所在目录"
+        onSelect={() => reveal(e().path)}
+      />
+      <MenuAction
+        itemClass={DIR_MENU_ITEM}
+        label="PowerShell 打开"
+        onSelect={() => openInPowerShell(e().path)}
+      />
+      {!e().isDir ? (
+        <MenuAction
+          itemClass={DIR_MENU_ITEM}
+          label="管理员打开（白名单校验）"
+          onSelect={() => openElevated(e().path)}
+        />
       ) : null}
+      <OpenWithMenu
+        path={() => e().path}
+        isDir={() => e().isDir}
+        itemClass={DIR_MENU_ITEM}
+      />
+      <MenuSection title="复制" />
+      <MenuAction
+        itemClass={DIR_MENU_ITEM}
+        label="复制路径"
+        onSelect={() => copyPath(e().path)}
+      />
+      <CopyMoreMenu
+        path={() => e().path}
+        name={() => e().name}
+        itemClass={DIR_MENU_ITEM}
+      />
+      <MenuSection title="文件" />
+      <MenuAction
+        itemClass={DIR_MENU_ITEM}
+        label="重命名…"
+        onSelect={() => later.set(() => askRename(e().path, e().name))}
+      />
+      <MenuAction
+        itemClass={DIR_MENU_ITEM_DANGER}
+        danger
+        label="删除到回收站…"
+        onSelect={() => later.set(() => askTrashPath(e().path, e().name))}
+      />
+      {e().isDir ? (
+        <MenuAction
+          itemClass={DIR_MENU_ITEM}
+          label="压缩到 zip"
+          onSelect={() => void zipDir(e().path)}
+        />
+      ) : null}
+      <CustomMenusMenu
+        target={e().isDir ? "folder" : "file"}
+        path={() => e().path}
+        groupName={() => ""}
+        folderName={() => ""}
+        itemClass={DIR_MENU_ITEM}
+      />
     </ContextMenu>
   );
 }
@@ -449,6 +511,7 @@ export function ChildDirPane() {
 export function FileContentPane() {
   const t = previewTarget;
   const p = previewData;
+  const headerLater = useMenuLater();
   // 图片的尺寸与加载失败按路径记录：换到下一张图时旧状态自动失效。
   const imageSize = signal<{ path: string; width: number; height: number } | null>(null);
   const imageError = signal<{ path: string; message: string } | null>(null);
@@ -614,8 +677,12 @@ export function FileContentPane() {
 
   return (
     <View testID="preview-pane" class="flex-1 bg-card" style={{ flex: 1, minHeight: 0, minWidth: 0 }}>
-      {/* 文件头 */}
-      <View class="gap-(--z-4) border-b border-border bg-card px-(--z-8) py-(--z-6)" style={{ minWidth: 0 }}>
+      {/* 文件头：右键直接操作当前预览的文件 / 文件夹 */}
+      <ContextMenu
+        popupClass="min-w-(--z-208) rounded-(--z-8) border border-border bg-popover p-(--z-4) shadow-xl"
+        onClose={headerLater.flush}
+        trigger={
+          <View class="gap-(--z-4) border-b border-border bg-card px-(--z-8) py-(--z-6)" style={{ minWidth: 0 }}>
         <View class="flex-row items-center gap-(--z-4)" style={{ minWidth: 0 }}>
           <View class="h-(--z-20) w-(--z-20) shrink-0 items-center justify-center rounded-(--z-4) border border-border bg-muted/60">
             <FileIcon name={() => p()?.name || t()?.name || ""} size={14} />
@@ -692,7 +759,101 @@ export function FileContentPane() {
             }}
           />
         </View>
-      </View>
+          </View>
+        }
+      >
+        <MenuSection title="协作" />
+        <AgentMenu itemClass={DIR_MENU_ITEM} paths={() => [t()?.path ?? ""]} />
+        <MenuSection title="打开" />
+        <MenuAction
+          itemClass={DIR_MENU_ITEM}
+          label="打开"
+          onSelect={() => {
+            const path = t()?.path;
+            if (path) openPath(path);
+          }}
+        />
+        <MenuAction
+          itemClass={DIR_MENU_ITEM}
+          label="打开所在目录"
+          onSelect={() => {
+            const path = t()?.path;
+            if (path) reveal(path);
+          }}
+        />
+        <MenuAction
+          itemClass={DIR_MENU_ITEM}
+          label="PowerShell 打开"
+          onSelect={() => {
+            const path = t()?.path;
+            if (path) openInPowerShell(path);
+          }}
+        />
+        {p()?.kind !== "directory" ? (
+          <MenuAction
+            itemClass={DIR_MENU_ITEM}
+            label="管理员打开（白名单校验）"
+            onSelect={() => {
+              const path = t()?.path;
+              if (path) openElevated(path);
+            }}
+          />
+        ) : null}
+        <OpenWithMenu
+          path={() => t()?.path ?? ""}
+          isDir={() => p()?.kind === "directory"}
+          itemClass={DIR_MENU_ITEM}
+        />
+        <MenuSection title="复制" />
+        <MenuAction
+          itemClass={DIR_MENU_ITEM}
+          label="复制路径"
+          onSelect={() => {
+            const path = t()?.path;
+            if (path) copyPath(path);
+          }}
+        />
+        <CopyMoreMenu
+          path={() => t()?.path ?? ""}
+          name={() => p()?.name || t()?.name || ""}
+          itemClass={DIR_MENU_ITEM}
+        />
+        <MenuSection title="文件" />
+        <MenuAction
+          itemClass={DIR_MENU_ITEM}
+          label="重命名…"
+          onSelect={() => {
+            const path = t()?.path;
+            if (path) headerLater.set(() => askRename(path, p()?.name || t()?.name || ""));
+          }}
+        />
+        <MenuAction
+          itemClass={DIR_MENU_ITEM_DANGER}
+          danger
+          label="删除到回收站…"
+          onSelect={() => {
+            const path = t()?.path;
+            if (path) headerLater.set(() => askTrashPath(path, p()?.name || t()?.name));
+          }}
+        />
+        {p()?.kind === "directory" ? (
+          <MenuAction
+            itemClass={DIR_MENU_ITEM}
+            label="压缩到 zip"
+            onSelect={() => {
+              const path = t()?.path;
+              if (path) void zipDir(path);
+            }}
+          />
+        ) : null}
+        <CustomMenusMenu
+          target={p()?.kind === "directory" ? "folder" : "file"}
+          path={() => t()?.path ?? ""}
+          groupName={() => ""}
+          folderName={() => ""}
+          itemClass={DIR_MENU_ITEM}
+        />
+      </ContextMenu>
 
       {/* 单栏内容 */}
       {body()}

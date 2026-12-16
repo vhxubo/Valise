@@ -1,7 +1,7 @@
 /** 左侧栏：生效范围（分组筛选）、分组卡片（拖入绑定）、绑定区、分组维护。 */
 
 import { Scroll, Text, View, signal } from "nsh";
-import { ContextMenu, Input, MenuItem, MenuSeparator } from "nsh/base";
+import { ContextMenu, Input, MenuItem } from "nsh/base";
 import type { Group } from "valise-native";
 
 import {
@@ -16,6 +16,7 @@ import {
   collapsedGroups,
   config,
   copyPath,
+  copyText,
   createGroup,
   deleteGroup,
   dragFolderId,
@@ -34,7 +35,6 @@ import {
   renameFolder,
   renameGroup,
   reorderFolders,
-  runCustomMenu,
   selectFolder,
   selectedFolderIds,
   setFolderAlias,
@@ -50,6 +50,12 @@ import { openFolderTerminal } from "../terminal";
 import { AgentMenu } from "./AgentMenu";
 import { FolderIcon, GroupIcon } from "./FileIcon";
 import { GLYPH, IconBadge, IconButton } from "./IconButton";
+import {
+  CopyMoreMenu,
+  CustomMenusMenu,
+  MenuSection,
+  OpenWithMenu,
+} from "./Menus";
 import { tip } from "../tip";
 
 const POPUP = "min-w-(--z-208) rounded-(--z-8) border border-border bg-popover p-(--z-4) shadow-xl";
@@ -80,11 +86,6 @@ function useLater() {
       if (fn) fn();
     },
   };
-}
-
-/** 配置里启用、且作用于 `target` 的自定义菜单项。 */
-function customMenus(target: string) {
-  return (config()?.menus ?? []).filter((m) => m.enabled && m.target === target);
 }
 
 /**
@@ -324,6 +325,9 @@ function FolderRow(props: { row: () => FolderTreeRow; group: () => Group }) {
         </View>
       }
     >
+      <MenuSection title="协作" />
+      <AgentMenu itemClass={ITEM} paths={agentPaths} />
+      <MenuSection title="打开" />
       <MenuItem class={ITEM} onSelect={() => openPath(f().path)}>
         <MenuLabel text="打开（资源管理器）" />
       </MenuItem>
@@ -336,14 +340,27 @@ function FolderRow(props: { row: () => FolderTreeRow; group: () => Group }) {
       <MenuItem class={ITEM} onSelect={() => openFolderTerminal(f().path, f().name)}>
         <MenuLabel text="在底部终端打开" />
       </MenuItem>
-      <AgentMenu itemClass={ITEM} paths={agentPaths} />
+      <OpenWithMenu
+        path={() => f().path}
+        isDir={() => true}
+        itemClass={ITEM}
+        includeTerminal={false}
+        includeReveal
+      />
+      <MenuSection title="复制" />
       <MenuItem class={ITEM} onSelect={() => copyPath(f().path)}>
         <MenuLabel text="复制路径" />
       </MenuItem>
+      <CopyMoreMenu
+        path={() => f().path}
+        name={() => f().name}
+        allPaths={agentPaths}
+        itemClass={ITEM}
+      />
+      <MenuSection title="文件" />
       <MenuItem class={ITEM} onSelect={() => void zipDir(f().path)}>
         <MenuLabel text="压缩到 zip" />
       </MenuItem>
-      <MenuSeparator class="my-(--z-4) h-px bg-border" />
       <MenuItem
         class={ITEM}
         onSelect={() =>
@@ -372,6 +389,13 @@ function FolderRow(props: { row: () => FolderTreeRow; group: () => Group }) {
         <MenuLabel text="重命名…" />
       </MenuItem>
       <MenuItem
+        class={ITEM_DANGER}
+        onSelect={() => later.set(() => askTrashFolder(f().id, f().path, f().name))}
+      >
+        <MenuLabel text="删除到回收站…" />
+      </MenuItem>
+      <MenuSection title="分组" />
+      <MenuItem
         class={ITEM}
         onSelect={() => {
           const cfg = config();
@@ -387,25 +411,16 @@ function FolderRow(props: { row: () => FolderTreeRow; group: () => Group }) {
       >
         <MenuLabel text="移动到分组…" />
       </MenuItem>
-      <MenuItem
-        class={ITEM_DANGER}
-        onSelect={() => later.set(() => askTrashFolder(f().id, f().path, f().name))}
-      >
-        <MenuLabel text="删除到回收站…" />
-      </MenuItem>
       <MenuItem class={ITEM} onSelect={() => removeFolder(f().id)}>
         <MenuLabel text="从本组移除" />
       </MenuItem>
-      <Each of={customMenus("folder")}>
-        {(m) => (
-          <MenuItem
-            class={ITEM}
-            onSelect={() => runCustomMenu(m().id, "folder", f().path, g().name, f().name, 0)}
-          >
-            <MenuLabel text={m().label} />
-          </MenuItem>
-        )}
-      </Each>
+      <CustomMenusMenu
+        target="folder"
+        path={() => f().path}
+        groupName={() => g().name}
+        folderName={() => f().name}
+        itemClass={ITEM}
+      />
     </ContextMenu>
   );
 }
@@ -526,6 +541,7 @@ function GroupCard(props: { group: () => Group }) {
           </View>
         }
       >
+        <MenuSection title="分组" />
         <MenuItem class={ITEM} onSelect={() => toggleGroupCollapsed(g().id)}>
           <MenuLabel text={open() ? "折叠分组" : "展开分组"} />
         </MenuItem>
@@ -535,6 +551,7 @@ function GroupCard(props: { group: () => Group }) {
         <MenuItem class={ITEM} onSelect={() => toggleGroupFolders(g().id)}>
           <MenuLabel text={allPicked() ? "取消选中本组文件夹" : "选中本组全部文件夹"} />
         </MenuItem>
+        <MenuSection title="文件夹" />
         <MenuItem class={ITEM} onSelect={() => pickFoldersInto(g().id)}>
           <MenuLabel text="选择文件夹…" />
         </MenuItem>
@@ -555,7 +572,21 @@ function GroupCard(props: { group: () => Group }) {
         >
           <MenuLabel text="手动添加路径…" />
         </MenuItem>
-        <MenuSeparator class="my-(--z-4) h-px bg-border" />
+        <MenuItem
+          class={ITEM}
+          disabled={g().folders.length === 0}
+          onSelect={() =>
+            void copyText(
+              g()
+                .folders.map((f) => f.path)
+                .join("\n"),
+              `已复制本组 ${g().folders.length} 个路径`,
+            )
+          }
+        >
+          <MenuLabel text="复制本组全部路径" />
+        </MenuItem>
+        <MenuSection title="管理" />
         <MenuItem
           class={ITEM}
           onSelect={() => later.set(() => askText("重命名分组", "分组名", g().name, (v) => renameGroup(g().id, v)))}
@@ -565,25 +596,13 @@ function GroupCard(props: { group: () => Group }) {
         <MenuItem class={ITEM_DANGER} onSelect={() => deleteGroup(g().id)}>
           <MenuLabel text="删除分组" />
         </MenuItem>
-        <Each of={customMenus("group")}>
-          {(m) => (
-            <MenuItem
-              class={ITEM}
-              onSelect={() =>
-                runCustomMenu(
-                  m().id,
-                  "group",
-                  g().folders[0]?.path ?? "",
-                  g().name,
-                  g().folders[0]?.name ?? "",
-                  0,
-                )
-              }
-            >
-              <MenuLabel text={m().label} />
-            </MenuItem>
-          )}
-        </Each>
+        <CustomMenusMenu
+          target="group"
+          path={() => g().folders[0]?.path ?? ""}
+          groupName={() => g().name}
+          folderName={() => g().folders[0]?.name ?? ""}
+          itemClass={ITEM}
+        />
       </ContextMenu>
 
       {open() ? (

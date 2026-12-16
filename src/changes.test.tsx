@@ -83,6 +83,22 @@ test("变更模式：树状视图目录行右键提供压缩到 zip", async () =
   await app.keyboard.press("escape");
 });
 
+test("变更模式：仓库根目录标题右键支持压缩到 zip 与发送到 Agent", async () => {
+  const app = await boot();
+  await bindAndScope(app, GIT_FIXTURE, "git-demo");
+
+  await app.press("变更");
+  await app.waitUntil(() => app.texts().join("\n").includes("3 个文件有修改"), { timeout: 20000 });
+  await app.rightClick("id:vcs-root-git-demo");
+  await app.waitUntil(() => app.texts().includes("压缩到 zip"), { timeout: 8000 });
+  const texts = app.texts();
+  expect(texts).toContain("压缩到 zip");
+  expect(texts).toContain("发送到 Agent");
+  expect(texts).toContain("复制路径");
+  expect(texts.indexOf("发送到 Agent")).toBeLessThan(texts.indexOf("打开（资源管理器）"));
+  await app.keyboard.press("escape");
+});
+
 test("变更模式：工作区状态标签默认全选，点击反选筛选列表", async () => {
   const app = await boot();
   await bindAndScope(app, GIT_FIXTURE, "git-demo");
@@ -194,6 +210,8 @@ test("变更模式：右键工作区入口、暂存 / 取消暂存刷新与丢�
   let texts = app.texts();
   expect(texts).toContain("暂存");
   expect(texts).toContain("丢弃更改…");
+  // 已跟踪的修改文件同样支持删除到回收站（撤销由系统回收站保证）。
+  expect(texts).toContain("删除到回收站…");
   // 点丢弃：弹出确认框，文案含文件名；取消后不执行、diff 保持。
   await app.press("丢弃更改…");
   await app.waitUntil(

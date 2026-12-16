@@ -71,6 +71,18 @@ pub fn spawn_window(program: &str, args: &[String]) -> std::io::Result<()> {
     cmd.spawn().map(|_| ())
 }
 
+/// 同 `spawn_window`，但指定子进程工作目录（cmd.exe 直接落在目标文件夹）。
+pub fn spawn_window_in(program: &str, args: &[String], cwd: &str) -> std::io::Result<()> {
+    let mut cmd = Command::new(program);
+    cmd.args(args).current_dir(cwd);
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        cmd.creation_flags(CREATE_NEW_CONSOLE);
+    }
+    cmd.spawn().map(|_| ())
+}
+
 /// 启动一个 GUI 程序并立即返回（不等待、不分配控制台、不继承标准流）。
 /// 用于把 URL 作为参数交给 Agent 桌面端启动器。
 pub fn spawn_detached(program: &str, args: &[String]) -> std::io::Result<()> {

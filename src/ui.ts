@@ -107,6 +107,19 @@ export function treePrefixes<T>(items: T[], depthOf: (item: T) => number): strin
   return out;
 }
 
+/** 路径相对某个根目录的展示形式（不在根目录下时原样返回路径）。 */
+export function relativePathUnder(path: string, root: string): string {
+  if (!root) return "";
+  const normPath = path.replace(/\//g, "\\");
+  const normRoot = root.replace(/[\\/]+$/, "").replace(/\//g, "\\");
+  if (!normRoot) return "";
+  const prefix = `${normRoot}\\`;
+  if (normPath.toLowerCase().startsWith(prefix.toLowerCase())) {
+    return normPath.slice(prefix.length);
+  }
+  return normPath;
+}
+
 /** 路径最后一段（文件名 / 目录名）。 */
 export function fileNameOf(p: string): string {
   const norm = p.replace(/[\\/]+$/, "");
