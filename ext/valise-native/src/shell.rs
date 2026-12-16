@@ -200,6 +200,132 @@ pub fn open_in_powershell(path: &str) -> Result<ActionOutcome, String> {
     })
 }
 
+/// 强制用系统默认关联程序打开（忽略「打开程序」设置；文件夹仍交给资源管理器）。
+pub fn open_with_default(path: &str) -> Result<ActionOutcome, String> {
+    if !Path::new(path).exists() {
+        return Err(format!("路径不存在：{path}"));
+    }
+    if paths::is_dir(path) {
+        return reveal(path);
+    }
+    shell_execute(path)?;
+    Ok(ActionOutcome {
+        ok: true,
+        message: format!("已用系统默认程序打开：{}", paths::name_of(path)),
+        command: format!("ShellExecute(open) {path}"),
+    })
+}
+
+/// 强制用 winc 打开（忽略「打开程序」设置；文件夹仍交给资源管理器）。
+pub fn open_with_winc(settings: &Settings, path: &str) -> Result<ActionOutcome, String> {
+    if !Path::new(path).exists() {
+        return Err(format!("路径不存在：{path}"));
+    }
+    if paths::is_dir(path) {
+        return reveal(path);
+    }
+    open_files_with_winc(settings, &[path.to_string()])
+}
+
+/// 在独立的命令提示符窗口打开路径所在目录（文件取父目录）。
+pub fn open_in_cmd(path: &str) -> Result<ActionOutcome, String> {
+    if !Path::new(path).exists() {
+        return Err(format!("路径不存在：{path}"));
+    }
+    let dir = working_dir(path);
+    sysproc::spawn_window_in("cmd.exe", &["/K".to_string()], &dir)
+        .map_err(|e| format!("启动命令提示符失败：{e}"))?;
+    Ok(ActionOutcome {
+        ok: true,
+        message: format!("已在命令提示符中打开：{dir}"),
+        command: format!("cmd.exe /K (cwd: {dir})"),
+    })
+}
+
+/// 打开系统「打开方式」选择对话框（Windows `ShellExecute(openas)`）。
+pub fn open_with_dialog(path: &str) -> Result<ActionOutcome, String> {
+    if !Path::new(path).exists() {
+        return Err(format!("路径不存在：{path}"));
+    }
+    if paths::is_dir(path) {
+        return Err("「打开方式」仅适用于文件。".into());
+    }
+    #[cfg(windows)]
+    {
+        win_open::execute_verb(path, "openas").map_err(|ret| match ret {
+            2 => "找不到该文件（错误 2）。".to_string(),
+            31 => "该后缀没有关联程序，无法打开「打开方式」。".to_string(),
+            n => format!("打开「打开方式」失败（ShellExecute 返回 {n}）。"),
+        })?;
+        Ok(ActionOutcome {
+            ok: true,
+            message: format!("已打开「打开方式」：{}", paths::name_of(path)),
+            command: format!("ShellExecute(openas) {path}"),
+        })
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = path;
+        Err("「打开方式」只支持 Windows。".into())
+    }
+}
+
+/// 打开文件 / 文件夹的系统「属性」对话框。
+pub fn show_properties(path: &str) -> Result<ActionOutcome, String> {
+    if !Path::new(path).exists() {
+        return Err(format!("路径不存在：{path}"));
+    }
+    #[cfg(windows)]
+    {
+        win_shell::properties(path)?;
+        Ok(ActionOutcome {
+            ok: true,
+            message: format!("已打开属性：{}", paths::name_of(path)),
+            command: format!("ShellExecuteEx(properties) {path}"),
+        })
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = path;
+        Err("「属性」对话框只支持 Windows。".into())
+    }
+}
+
+/// 把一批文件 / 文件夹放入系统剪贴板（`CF_HDROP`，可直接粘贴到资源管理器）。
+pub fn copy_files_to_clipboard(raw_paths: &[String]) -> Result<ActionOutcome, String> {
+    let paths: Vec<String> = raw_paths
+        .iter()
+        .map(|p| p.trim().to_string())
+        .filter(|p| !p.is_empty())
+        .collect();
+    if paths.is_empty() {
+        return Err("没有要复制的文件。".into());
+    }
+    for p in &paths {
+        if !Path::new(p).exists() {
+            return Err(format!("路径不存在：{p}"));
+        }
+    }
+    #[cfg(windows)]
+    {
+        win_clipboard::set_file_drop(&paths)?;
+        Ok(ActionOutcome {
+            ok: true,
+            message: if paths.len() == 1 {
+                format!("已复制文件：{}", paths::name_of(&paths[0]))
+            } else {
+                format!("已复制 {} 个文件", paths.len())
+            },
+            command: format!("SetClipboardData(CF_HDROP) x{}", paths.len()),
+        })
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = paths;
+        Err("复制文件到剪贴板只支持 Windows。".into())
+    }
+}
+
 /// 管理员打开：先过后缀白名单，再 `Start-Process -Verb RunAs`。
 pub fn open_elevated(settings: &Settings, path: &str) -> Result<ActionOutcome, String> {
     if paths::is_dir(path) {
@@ -443,7 +569,12 @@ mod win_open {
 
     /// 原样执行 ShellExecuteW `open`：成功返回 `Ok(())`，失败返回返回值（≤ 32 的错误码）。
     pub fn execute(target: &str) -> Result<(), isize> {
-        let op = wide("open");
+        execute_verb(target, "open")
+    }
+
+    /// 用指定 verb 执行 ShellExecuteW（`open` / `openas` 等）。
+    pub fn execute_verb(target: &str, verb: &str) -> Result<(), isize> {
+        let op = wide(verb);
         let file = wide(target);
         let ret = unsafe {
             ShellExecuteW(
@@ -470,6 +601,176 @@ mod win_open {
             31 => "该后缀没有关联任何程序（错误 31），请先在系统里设置默认应用。".to_string(),
             n => format!("系统拒绝打开（ShellExecute 返回 {n}）。"),
         })
+    }
+}
+
+#[cfg(windows)]
+mod win_shell {
+    //! ShellExecuteExW「properties」：打开系统属性对话框（不引 windows crate）。
+
+    use std::ffi::c_void;
+    use std::os::windows::ffi::OsStrExt;
+
+    #[repr(C)]
+    struct ShellExecuteInfoW {
+        cb_size: u32,
+        f_mask: u32,
+        hwnd: *mut c_void,
+        lp_verb: *const u16,
+        lp_file: *const u16,
+        lp_parameters: *const u16,
+        lp_directory: *const u16,
+        n_show: i32,
+        h_inst_app: *mut c_void,
+        lp_id_list: *mut c_void,
+        lp_class: *const u16,
+        hkey_class: *mut c_void,
+        dw_hot_key: u32,
+        h_icon_or_monitor: *mut c_void,
+        h_process: *mut c_void,
+    }
+
+    #[link(name = "shell32")]
+    unsafe extern "system" {
+        fn ShellExecuteExW(info: *mut ShellExecuteInfoW) -> i32;
+    }
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn GetLastError() -> u32;
+    }
+
+    const SEE_MASK_INVOKEIDLIST: u32 = 0x0000_000C;
+    const SW_SHOWNORMAL: i32 = 1;
+
+    fn wide(s: &str) -> Vec<u16> {
+        std::ffi::OsStr::new(s)
+            .encode_wide()
+            .chain(std::iter::once(0))
+            .collect()
+    }
+
+    pub fn properties(path: &str) -> Result<(), String> {
+        let verb = wide("properties");
+        let file = wide(path);
+        let mut info = ShellExecuteInfoW {
+            cb_size: std::mem::size_of::<ShellExecuteInfoW>() as u32,
+            f_mask: SEE_MASK_INVOKEIDLIST,
+            hwnd: std::ptr::null_mut(),
+            lp_verb: verb.as_ptr(),
+            lp_file: file.as_ptr(),
+            lp_parameters: std::ptr::null(),
+            lp_directory: std::ptr::null(),
+            n_show: SW_SHOWNORMAL,
+            h_inst_app: std::ptr::null_mut(),
+            lp_id_list: std::ptr::null_mut(),
+            lp_class: std::ptr::null(),
+            hkey_class: std::ptr::null_mut(),
+            dw_hot_key: 0,
+            h_icon_or_monitor: std::ptr::null_mut(),
+            h_process: std::ptr::null_mut(),
+        };
+        let ok = unsafe { ShellExecuteExW(&mut info) };
+        if ok == 0 {
+            let err = unsafe { GetLastError() };
+            return Err(format!("打开属性对话框失败（错误 {err}）。"));
+        }
+        Ok(())
+    }
+}
+
+#[cfg(windows)]
+mod win_clipboard {
+    //! 系统剪贴板 `CF_HDROP`：复制文件 / 文件夹，让它能直接粘贴到资源管理器。
+
+    use std::ffi::c_void;
+    use std::os::windows::ffi::OsStrExt;
+
+    #[repr(C)]
+    struct DropFiles {
+        p_files: u32,
+        pt_x: i32,
+        pt_y: i32,
+        f_nc: i32,
+        f_wide: i32,
+    }
+
+    #[link(name = "user32")]
+    unsafe extern "system" {
+        fn OpenClipboard(hwnd: *mut c_void) -> i32;
+        fn EmptyClipboard() -> i32;
+        fn SetClipboardData(format: u32, mem: *mut c_void) -> *mut c_void;
+        fn CloseClipboard() -> i32;
+    }
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn GlobalAlloc(flags: u32, bytes: usize) -> *mut c_void;
+        fn GlobalLock(mem: *mut c_void) -> *mut c_void;
+        fn GlobalUnlock(mem: *mut c_void) -> i32;
+        fn GlobalFree(mem: *mut c_void) -> *mut c_void;
+        fn GetLastError() -> u32;
+    }
+
+    const CF_HDROP: u32 = 15;
+    /// GMEM_MOVEABLE | GMEM_ZEROINIT
+    const GHND: u32 = 0x0042;
+
+    pub fn set_file_drop(paths: &[String]) -> Result<(), String> {
+        if paths.is_empty() {
+            return Err("没有要复制的文件。".into());
+        }
+        let mut wide_paths: Vec<u16> = Vec::new();
+        for p in paths {
+            wide_paths.extend(std::ffi::OsStr::new(p).encode_wide());
+            wide_paths.push(0);
+        }
+        wide_paths.push(0); // 列表以双 NUL 结尾
+        let header = std::mem::size_of::<DropFiles>();
+        let total = header + wide_paths.len() * 2;
+        unsafe {
+            // 剪贴板可能被别的程序短暂占用，重试几次。
+            let mut opened = false;
+            for _ in 0..8 {
+                if OpenClipboard(std::ptr::null_mut()) != 0 {
+                    opened = true;
+                    break;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(15));
+            }
+            if !opened {
+                return Err(format!("无法打开剪贴板（错误 {}）。", GetLastError()));
+            }
+            let _ = EmptyClipboard();
+            let mem = GlobalAlloc(GHND, total);
+            if mem.is_null() {
+                CloseClipboard();
+                return Err("分配剪贴板内存失败。".into());
+            }
+            let raw = GlobalLock(mem);
+            if raw.is_null() {
+                GlobalFree(mem);
+                CloseClipboard();
+                return Err("锁定剪贴板内存失败。".into());
+            }
+            let ptr = raw as *mut u8;
+            let df = DropFiles {
+                p_files: header as u32,
+                pt_x: 0,
+                pt_y: 0,
+                f_nc: 0,
+                f_wide: 1,
+            };
+            std::ptr::write_unaligned(ptr as *mut DropFiles, df);
+            let dst = ptr.add(header) as *mut u16;
+            std::ptr::copy_nonoverlapping(wide_paths.as_ptr(), dst, wide_paths.len());
+            GlobalUnlock(mem);
+            let result = SetClipboardData(CF_HDROP, mem);
+            CloseClipboard();
+            if result.is_null() {
+                GlobalFree(mem);
+                return Err(format!("写入剪贴板失败（错误 {}）。", GetLastError()));
+            }
+        }
+        Ok(())
     }
 }
 
@@ -629,5 +930,25 @@ mod tests {
         let file_s = file.to_string_lossy().to_string();
         assert_eq!(explorer_arg(&file_s), format!("/select,\"{file_s}\""));
         let _ = std::fs::remove_file(&file);
+    }
+
+    #[test]
+    fn new_shell_actions_reject_missing_and_invalid_inputs() {
+        let missing = std::env::temp_dir()
+            .join("valise-definitely-missing-extra-xyz.txt")
+            .to_string_lossy()
+            .to_string();
+        assert!(open_with_default(&missing).is_err());
+        assert!(open_with_winc(&Settings::default(), &missing).is_err());
+        assert!(open_in_cmd(&missing).is_err());
+        assert!(open_with_dialog(&missing).is_err());
+        assert!(show_properties(&missing).is_err());
+        assert!(copy_files_to_clipboard(&[]).is_err());
+        assert!(copy_files_to_clipboard(&["  ".into()]).is_err());
+        assert!(copy_files_to_clipboard(&[missing]).is_err());
+
+        let dir = std::env::temp_dir().to_string_lossy().to_string();
+        let err = open_with_dialog(&dir).unwrap_err();
+        assert!(err.contains("仅适用于文件"), "unexpected error: {err}");
     }
 }

@@ -2467,6 +2467,63 @@ export async function openElevated(path: string) {
   }
 }
 
+export async function openWithDefault(path: string) {
+  try {
+    const r = await Valise.openWithDefault(path);
+    toast(r.message);
+  } catch (e) {
+    alert("系统默认程序打开失败", errText(e));
+  }
+}
+
+export async function openWithWinc(path: string) {
+  try {
+    const r = await Valise.openWithWinc(path);
+    toast(r.message);
+  } catch (e) {
+    alert("winc 打开失败", errText(e));
+  }
+}
+
+export async function openInCmd(path: string) {
+  try {
+    const r = await Valise.openInCmd(path);
+    toast(r.message);
+  } catch (e) {
+    alert("命令提示符打开失败", errText(e));
+  }
+}
+
+export async function openWithDialog(path: string) {
+  try {
+    const r = await Valise.openWithDialog(path);
+    toast(r.message);
+  } catch (e) {
+    alert("打开方式失败", errText(e));
+  }
+}
+
+export async function showProperties(path: string) {
+  try {
+    const r = await Valise.showProperties(path);
+    toast(r.message);
+  } catch (e) {
+    alert("打开属性失败", errText(e));
+  }
+}
+
+/** 把一批文件 / 文件夹放入系统剪贴板（CF_HDROP，可直接粘贴到资源管理器）。 */
+export async function copyFilesToClipboard(paths: string[]) {
+  const unique = dedupePaths(paths);
+  if (unique.length === 0) return;
+  try {
+    const r = await Valise.copyFilesToClipboard(unique);
+    toast(r.message);
+  } catch (e) {
+    alert("复制文件失败", errText(e));
+  }
+}
+
 export async function copyPath(path: string) {
   try {
     const r = await Valise.copyPath(path);

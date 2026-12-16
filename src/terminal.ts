@@ -4,7 +4,7 @@ import { Storage, computed, signal } from "nsh";
 import { Valise } from "valise-native";
 import type { TerminalLine } from "valise-native";
 
-import { errText, fileNameOf } from "./ui";
+import { errText, fileNameOf, parentPath } from "./ui";
 import { refreshCurrentList, scheduleListRefresh } from "./store";
 
 export interface PsTab {
@@ -183,6 +183,15 @@ export function openFolderTerminal(folderPath: string, folderName?: string): str
   psPanelOpen.set(true);
   void connectPsTab(id, path);
   return id;
+}
+
+/**
+ * 在底部终端打开路径所在文件夹：目录直接绑定，文件绑定其父目录。
+ * 用于右键菜单，让文件行也能一键开终端。
+ */
+export function openPathTerminal(path: string, isDir: boolean, name?: string): string | null {
+  const dir = isDir ? path : parentPath(path) ?? path;
+  return openFolderTerminal(dir, name || fileNameOf(dir));
 }
 
 /** 展开 / 收起底部终端面板（没有标签时不会展开）。 */

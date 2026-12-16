@@ -20,8 +20,8 @@ export function AgentMenu(props: { itemClass: string; paths: () => string[] }) {
           accessibilityLabel="发送到 Agent"
           class={cls(props.itemClass, "flex-row items-center justify-between gap-(--z-16)")}
         >
-          <Text class="text-(length:--z-12)">发送到 Agent</Text>
-          <Text class="text-(length:--z-10) text-muted-foreground">›</Text>
+          <Text class="text-(length:--z-12) font-medium text-primary">发送到 Agent</Text>
+          <Text class="text-(length:--z-10) text-primary">›</Text>
         </View>
       }
     >

@@ -7,6 +7,7 @@ import {
   parentPath,
   pathTail,
   pathTailParts,
+  relativePathUnder,
   treePrefixes,
   validateFileName,
   zipTimeStamp,
@@ -89,6 +90,13 @@ test("文件名 / 后缀 / 上级目录辅助函数", () => {
   expect(parentPath("C:\\a\\b\\c.txt")).toBe("C:\\a\\b");
   expect(parentPath("C:\\a")).toBe("C:\\");
   expect(parentPath("C:\\")).toBeNull();
+});
+
+test("relativePathUnder 截出根目录内的相对路径，越界原样返回", () => {
+  expect(relativePathUnder("C:\\work\\root\\src\\a.ts", "C:\\work\\root")).toBe("src\\a.ts");
+  expect(relativePathUnder("c:/WORK/root/a.ts", "C:\\work\\root\\")).toBe("a.ts");
+  expect(relativePathUnder("D:\\other\\a.ts", "C:\\work\\root")).toBe("D:\\other\\a.ts");
+  expect(relativePathUnder("C:\\work\\root", "")).toBe("");
 });
 
 test("重命名输入校验：空、非法字符、点目录", () => {

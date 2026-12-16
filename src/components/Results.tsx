@@ -2,7 +2,6 @@
 
 import { Scroll, Text, View } from "nsh";
 import { ContextMenu, MenuItem, ResizablePanel, ResizablePanelGroup } from "nsh/base";
-import type { CustomMenu } from "valise-native";
 
 import type { Row, SearchTreeRow } from "../results";
 import {
@@ -36,6 +35,7 @@ import {
   openSelectedRows,
   PREVIEW_MAX_WIDTH,
   PREVIEW_MIN_WIDTH,
+  previewData,
   previewRow,
   previewTarget,
   previewWidth,
@@ -43,7 +43,6 @@ import {
   returnToBrowse,
   reveal,
   rows,
-  runCustomMenu,
   runSearch,
   scopeLabel,
   searchActive,
@@ -72,8 +71,23 @@ import {
   viewMode,
   warnings,
 } from "../store";
-import { cls, formatBytes, formatElapsed, isDoubleClick, pathTailParts, shortPath } from "../ui";
+import {
+  cls,
+  formatBytes,
+  formatElapsed,
+  isDoubleClick,
+  pathTailParts,
+  relativePathUnder,
+  shortPath,
+} from "../ui";
 import { AgentMenu } from "./AgentMenu";
+import {
+  CopyMoreMenu,
+  CustomMenusMenu,
+  MenuSection,
+  OpenWithMenu,
+  useMenuLater,
+} from "./Menus";
 import { FileIcon, FolderIcon } from "./FileIcon";
 import { GLYPH, IconBadge, IconButton } from "./IconButton";
 import { ChildDirPane, DirBrowsePane, FileContentPane } from "./FilePreview";
@@ -136,8 +150,7 @@ const pressState = { at: 0, key: "" };
 /** 单条结果（文件名命中 / 文本命中）。`guides` 是树状视图里的层级引导线数量。 */
 function ResultRow(props: { row: () => Row; guides?: number }) {
   const r = props.row;
-  const customMenus = (): CustomMenu[] =>
-    (config()?.menus ?? []).filter((m) => m.enabled && m.target === "file");
+  const later = useMenuLater();
   const isSelected = () => selectedKeys().includes(r().key);
   // 该行属于多选且选中了多个文件：右键「打开」与双击都打开整组。
   const multiOpen = () => isSelected() && selectedFileCount() > 1;
@@ -161,6 +174,7 @@ function ResultRow(props: { row: () => Row; guides?: number }) {
   return (
     <ContextMenu
       popupClass={POPUP}
+      onClose={later.flush}
       onOpenChange={(e) => {
         // 右键未选中的行时先选中它；右键已选中的行保留整组多选（便于一起打开）。
         if (e.open) ensureRowSelected(r().key);
@@ -227,6 +241,9 @@ function ResultRow(props: { row: () => Row; guides?: number }) {
         </View>
       }
     >
+      <MenuSection title="协作" />
+      <AgentMenu itemClass={ITEM} paths={agentPaths} />
+      <MenuSection title="打开" />
       <MenuItem class={ITEM} onSelect={() => openRow(r())}>
         <Text class="text-(length:--z-12)">
           {multiOpen() ? `打开选中的 ${selectedFileCount()} 个文件` : "打开"}
@@ -235,34 +252,55 @@ function ResultRow(props: { row: () => Row; guides?: number }) {
       <MenuItem class={ITEM} onSelect={() => openInPowerShell(r().path)}>
         <Text class="text-(length:--z-12)">PowerShell 打开</Text>
       </MenuItem>
-      <AgentMenu itemClass={ITEM} paths={agentPaths} />
       <MenuItem class={ITEM} onSelect={() => openElevated(r().path)}>
         <Text class="text-(length:--z-12)">管理员打开（白名单校验）</Text>
       </MenuItem>
       <MenuItem class={ITEM} onSelect={() => reveal(r().path)}>
         <Text class="text-(length:--z-12)">打开所在目录</Text>
       </MenuItem>
+      <OpenWithMenu path={() => r().path} isDir={() => false} itemClass={ITEM} />
+      <MenuSection title="复制" />
       <MenuItem class={ITEM} onSelect={() => copyPath(r().path)}>
         <Text class="text-(length:--z-12)">复制路径</Text>
       </MenuItem>
-      <MenuItem class={ITEM} onSelect={() => askRename(r().path, r().name)}>
+      <CopyMoreMenu
+        path={() => r().path}
+        name={() => r().name}
+        relativePath={() => relativePathUnder(r().path, r().rootPath)}
+        allPaths={agentPaths}
+        itemClass={ITEM}
+        extra={() => {
+          const out: Array<{ label: string; text: string; done?: string }> = [];
+          if (r().kind === "text" && r().text) out.push({ label: "复制匹配行", text: r().text });
+          const p = previewData();
+          if (
+            p?.kind === "text" &&
+            p.path.toLowerCase() === r().path.toLowerCase() &&
+            p.text
+          ) {
+            out.push({ label: "复制文件内容", text: p.text, done: "已复制文件内容" });
+          }
+          return out;
+        }}
+      />
+      <MenuSection title="文件" />
+      <MenuItem class={ITEM} onSelect={() => later.set(() => askRename(r().path, r().name))}>
         <Text class="text-(length:--z-12)">重命名…</Text>
       </MenuItem>
-      <MenuItem class={ITEM} onSelect={() => askTrashPath(r().path, r().name)}>
+      <MenuItem
+        class={ITEM}
+        onSelect={() => later.set(() => askTrashPath(r().path, r().name))}
+      >
         <Text class="text-(length:--z-12) text-destructive">删除到回收站…</Text>
       </MenuItem>
-      <Each of={customMenus()}>
-        {(m) => (
-          <MenuItem
-            class={ITEM}
-            onSelect={() =>
-              runCustomMenu(m().id, "file", r().path, r().groupName, r().rootName, r().line)
-            }
-          >
-            <Text class="text-(length:--z-12)">{m().label}</Text>
-          </MenuItem>
-        )}
-      </Each>
+      <CustomMenusMenu
+        target="file"
+        path={() => r().path}
+        groupName={() => r().groupName}
+        folderName={() => r().rootName}
+        line={() => r().line}
+        itemClass={ITEM}
+      />
     </ContextMenu>
   );
 }
