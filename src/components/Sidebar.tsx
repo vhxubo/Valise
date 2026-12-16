@@ -47,7 +47,10 @@ import {
 } from "../store";
 import { cls, isDoubleClick, pathTail } from "../ui";
 import { openFolderTerminal } from "../terminal";
+import { AgentMenu } from "./AgentMenu";
 import { FolderIcon, GroupIcon } from "./FileIcon";
+import { GLYPH, IconBadge, IconButton } from "./IconButton";
+import { tip } from "../tip";
 
 const POPUP = "min-w-(--z-208) rounded-(--z-8) border border-border bg-popover p-(--z-4) shadow-xl";
 const ITEM =
@@ -156,6 +159,19 @@ function FolderRow(props: { row: () => FolderTreeRow; group: () => Group }) {
   // 10px 字约 5.6px/字符（随缩放放大）；比容器宽就认为溢出。
   const overflow = () =>
     pathBoxWidth() > 0 && shownPath().length * 5.6 * zoom() > pathBoxWidth() - 2 * zoom();
+  // 交给 Agent 的路径：右键已选中的多个文件夹时整组发送，否则只发当前文件夹。
+  const agentPaths = (): string[] => {
+    const ids = selectedFolderIds();
+    const cfg = config();
+    if (!cfg || ids.length <= 1 || !ids.includes(f().id)) return [f().path];
+    const out: string[] = [];
+    for (const grp of cfg.groups) {
+      for (const fo of grp.folders) {
+        if (ids.includes(fo.id)) out.push(fo.path);
+      }
+    }
+    return out.length > 0 ? out : [f().path];
+  };
   // 菜单项要弹对话框时先存起来，等菜单真正关完（onClose）再弹：
   // 在 onSelect 里直接弹会打断关闭流程，菜单会卡在打开态，之后右键就失效。
   const later = useLater();
@@ -166,7 +182,7 @@ function FolderRow(props: { row: () => FolderTreeRow; group: () => Group }) {
       trigger={
         <View
           testID={`folder-${f().name}`}
-          tooltip={nameTip()}
+          tooltip={tip(nameTip())}
           onMouseEnter={() => hovered.set(true)}
           onMouseLeave={() => hovered.set(false)}
           onLayout={(e) => folderRects.set(f().id, { y: e.bounds.origin.y, h: e.bounds.size.height })}
@@ -205,7 +221,7 @@ function FolderRow(props: { row: () => FolderTreeRow; group: () => Group }) {
           {/* 组内拖拽排序的把手：只认竖向拖动，不影响在行上滚动列表。 */}
           <View
             testID={`folder-drag-${f().name}`}
-            tooltip="拖动排序（同一分组内）"
+            tooltip={tip("拖动排序（同一分组内）")}
             class="size-(--z-16) shrink-0 items-center justify-center rounded-(--z-4) hover:bg-accent active:bg-accent/70"
             panActivation={{ activeOffsetY: 4, failOffsetX: 12 }}
             onPanStart={() => {
@@ -261,7 +277,7 @@ function FolderRow(props: { row: () => FolderTreeRow; group: () => Group }) {
           {["git", "svn"].includes(String(f().repoKind || "").toLowerCase()) ? (
             <View
               testID={`folder-repo-${f().name}`}
-              tooltip={f().reason || `${f().repoKind} 仓库`}
+              tooltip={tip(f().reason || `${f().repoKind} 仓库`)}
               class={cls(
                 "shrink-0 rounded-(--z-4) px-(--z-4) py-px",
                 String(f().repoKind).toLowerCase() === "git" ? "bg-warning/15" : "bg-primary/10",
@@ -298,7 +314,7 @@ function FolderRow(props: { row: () => FolderTreeRow; group: () => Group }) {
               testID={`folder-terminal-${f().name}`}
               role="button"
               accessibilityLabel={`在终端打开 ${f().name}`}
-              tooltip="在底部终端打开此文件夹"
+              tooltip={tip("在底部终端打开此文件夹")}
               class="size-(--z-16) shrink-0 items-center justify-center rounded-(--z-4) bg-primary/10 hover:bg-primary/20 active:bg-primary/30"
               onPress={() => openFolderTerminal(f().path, f().name)}
             >
@@ -320,6 +336,7 @@ function FolderRow(props: { row: () => FolderTreeRow; group: () => Group }) {
       <MenuItem class={ITEM} onSelect={() => openFolderTerminal(f().path, f().name)}>
         <MenuLabel text="在底部终端打开" />
       </MenuItem>
+      <AgentMenu itemClass={ITEM} paths={agentPaths} />
       <MenuItem class={ITEM} onSelect={() => copyPath(f().path)}>
         <MenuLabel text="复制路径" />
       </MenuItem>
@@ -448,7 +465,7 @@ function GroupCard(props: { group: () => Group }) {
             {/* 生效范围开关：● 生效 / ○ 未生效，点击切换（整组的文件夹选中改走右键菜单或 Ctrl + 点击组名） */}
             <View
               testID={`group-active-${g().id}`}
-              tooltip={active() ? "生效中，点击移出生效范围" : "未生效，点击加入生效范围"}
+              tooltip={tip(active() ? "生效中，点击移出生效范围" : "未生效，点击加入生效范围")}
               class="shrink-0 rounded-full px-(--z-2) hover:bg-accent"
               onPress={() => toggleGroupActive(g().id)}
             >
@@ -459,7 +476,7 @@ function GroupCard(props: { group: () => Group }) {
             <GroupIcon size={14} testID={`group-icon-${g().id}`} />
             <View
               testID={`group-toggle-${g().id}`}
-              tooltip={`${open() ? "点击折叠分组" : "点击展开分组"} · Ctrl 点击选中 / 取消本组文件夹`}
+              tooltip={tip(`${open() ? "点击折叠分组" : "点击展开分组"} · Ctrl 点击选中 / 取消本组文件夹`)}
               class="flex-1 flex-row items-center gap-(--z-4)"
               style={{ minWidth: 0 }}
               onPress={(e) => {
@@ -489,11 +506,17 @@ function GroupCard(props: { group: () => Group }) {
               </View>
             </View>
             {hovered() ? (
-              <Text class="shrink-0 text-(length:--z-10) font-medium text-primary">松开绑定</Text>
+              <IconBadge
+                glyph={GLYPH.add}
+                label="松开绑定到本组"
+                size={13}
+                tone="primary"
+                class="shrink-0 px-(--z-4)"
+              />
             ) : (
               <View
                 testID={`group-pick-${g().id}`}
-                tooltip="打开文件夹选择器加入本组"
+                tooltip={tip("打开文件夹选择器加入本组")}
                 class="shrink-0 rounded-(--z-4) border border-sidebar-border bg-card px-(--z-4) py-px hover:border-primary/40 hover:bg-primary/10 active:bg-primary/15"
                 onPress={() => pickFoldersInto(g().id)}
               >
@@ -576,13 +599,14 @@ function GroupCard(props: { group: () => Group }) {
           {dropBeforeId() === "__end__" ? <FolderDropLine /> : null}
 
           {g().folders.length === 0 ? (
-            <View
+            <IconButton
               testID={`group-empty-${g().id}`}
-              class="mx-(--z-2) mb-(--z-2) items-center justify-center rounded-(--z-6) border border-dashed border-sidebar-border py-(--z-6) hover:border-primary/40 hover:bg-primary/5 active:bg-primary/10"
+              glyph={GLYPH.add}
+              label="加入文件夹（点击选择，或拖入这里）"
+              size={13}
+              class="mx-(--z-2) mb-(--z-2) h-(--z-28) rounded-(--z-6) border border-dashed border-sidebar-border hover:border-primary/40 hover:bg-primary/5 active:bg-primary/10"
               onPress={() => pickFoldersInto(g().id)}
-            >
-              <Text class="text-(length:--z-10) text-muted-foreground">点击选择文件夹，或拖入这里</Text>
-            </View>
+            />
           ) : null}
         </>
       ) : null}
@@ -613,35 +637,41 @@ export function Sidebar() {
         <View class="flex-row items-center gap-(--z-2) px-(--z-8) pb-(--z-4) pt-(--z-6)">
           <View class="flex-1" />
           {isAllGroups() ? null : (
-            <View
+            <IconButton
               testID="groups-activate-all"
-              class="rounded-(--z-4) px-(--z-4) py-(--z-2) hover:bg-accent active:bg-accent/70"
+              glyph={GLYPH.activateAll}
+              label="全部生效"
+              tooltip={"让所有分组生效"}
+              size={12}
+              tone="primary"
+              class="size-(--z-20)"
               onPress={() => activateAllGroups()}
-            >
-              <Text class="text-(length:--z-11) font-medium text-primary">全部生效</Text>
-            </View>
+            />
           )}
           {selectedFolderIds().length > 0 || allFoldersSelected() ? (
-            <View
+            <IconButton
               testID="folder-clear-selection"
-              class="rounded-(--z-4) px-(--z-4) py-(--z-2) hover:bg-accent active:bg-accent/70"
+              glyph={GLYPH.clearSelection}
+              label="清空选择"
+              tooltip={"清空已选文件夹"}
+              size={12}
+              tone="primary"
+              class="size-(--z-20)"
               onPress={() => clearFolderSelection()}
-            >
-              <Text class="text-(length:--z-11) font-medium text-primary">清空选择</Text>
-            </View>
+            />
           ) : null}
-          <View
+          <IconButton
             testID="groups-toggle-all"
-            class="rounded-(--z-4) px-(--z-4) py-(--z-2) hover:bg-accent active:bg-accent/70"
+            glyph={allCollapsed() ? GLYPH.expand : GLYPH.collapse}
+            label={allCollapsed() ? "全部展开" : "全部折叠"}
+            size={12}
+            tone="primary"
+            class="size-(--z-20)"
             onPress={() => {
               if (allCollapsed()) expandAllGroups();
               else collapseAllGroups(groups().map((g) => g.id));
             }}
-          >
-            <Text class="text-(length:--z-11) font-medium text-primary">
-              {allCollapsed() ? "全部展开" : "全部折叠"}
-            </Text>
-          </View>
+          />
         </View>
       ) : null}
 
@@ -668,17 +698,24 @@ export function Sidebar() {
                 cancelCreate();
               }}
             />
-            <View class="rounded-(--z-4) px-(--z-6) py-(--z-4) hover:bg-accent" onPress={cancelCreate}>
-              <Text class="text-(length:--z-11) text-muted-foreground">取消</Text>
-            </View>
+            <IconButton
+              glyph={GLYPH.close}
+              label="取消新建分组"
+              size={11}
+              class="size-(--z-20)"
+              onPress={cancelCreate}
+            />
           </View>
         ) : (
-          <View
-            class="flex-row items-center rounded-(--z-4) px-(--z-6) py-(--z-4) hover:bg-primary/10 active:bg-primary/15"
+          <IconButton
+            testID="sidebar-create-group"
+            glyph={GLYPH.add}
+            label="新建分组"
+            size={13}
+            tone="primary"
+            class="size-(--z-20) hover:bg-primary/10 active:bg-primary/15"
             onPress={() => creating.set(true)}
-          >
-            <Text class="text-(length:--z-12) font-medium text-primary">+ 新建分组</Text>
-          </View>
+          />
         )}
         {/* 工具状态与设置入口已移到标题栏右侧，侧栏底部只留新建分组 */}
       </View>

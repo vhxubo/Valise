@@ -6,6 +6,7 @@ import type { CustomMenu, Settings } from "valise-native";
 
 import { config, saveMenus, saveSettings, showSettings, tools } from "../store";
 import { CENTER_LAYER_STYLE, cls, shortPath } from "../ui";
+import { tip } from "../tip";
 
 const CARD = "w-[720px] gap-3 rounded-xl border border-border bg-card p-3 shadow-2xl";
 const INPUT =
@@ -91,7 +92,7 @@ function StatusLine(props: { ok: boolean; text: string }) {
       <View class={cls("size-1.5 shrink-0 rounded-full", props.ok ? "bg-success" : "bg-destructive")} />
       <View class="flex-1" style={{ minWidth: 0 }}>
         <Text
-          tooltip={props.text}
+          tooltip={tip(props.text)}
           class={cls("text-[10px] truncate", props.ok ? "text-muted-foreground" : "text-destructive")}
         >
           {props.text}
@@ -397,7 +398,7 @@ export function SettingsPanel() {
                     {tools()?.shell.name ?? "—"}
                   </Text>
                   <Text
-                    tooltip={tools()?.shell.path ?? ""}
+                    tooltip={tip(tools()?.shell.path ?? "")}
                     class="text-[10px] text-muted-foreground truncate"
                   >
                     {shortPath(tools()?.shell.path ?? "", 40)}

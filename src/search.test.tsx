@@ -62,7 +62,10 @@ test("选中文件夹后只搜索选中的文件夹", async () => {
 
   // 清空选择，回到按生效分组搜索。
   await app.press("清空选择");
-  await app.waitUntil(() => app.texts().join("\n").includes("范围：生效分组（全部）"), { timeout: 8000 });
+  await app.waitUntil(
+    () => app.accessibility("id:scope-label")?.label === "范围：生效分组（全部）",
+    { timeout: 8000 },
+  );
   await app.waitUntil(() => !app.shows("id:browse-pane"), { timeout: 8000 });
 
   // src 下没有 Cargo.toml，按生效分组重新搜应命中它。

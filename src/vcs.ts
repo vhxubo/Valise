@@ -336,6 +336,8 @@ export interface ChangeTreeRow {
   expanded: boolean;
   /** 目录下的文件数（文件为 1）。 */
   count: number;
+  /** 目录行的绝对路径；文件行没有（用 change.path）。 */
+  path: string;
   /** 文件行对应的变更；目录没有。 */
   change?: VcsChange;
 }
@@ -344,8 +346,18 @@ interface ChangeNode {
   key: string;
   kind: "dir" | "file";
   label: string;
+  /** 目录的绝对路径（反斜杠），从首个落入该目录的变更推导。 */
+  path: string;
   children: ChangeNode[];
   change?: VcsChange;
+}
+
+/** 把绑定根目录与相对目录段拼成绝对路径（反斜杠，去掉重复分隔符）。 */
+function joinDir(rootPath: string, relativeDir: string): string {
+  const root = String(rootPath || "").replace(/[\\/]+$/, "");
+  const rel = String(relativeDir || "").replace(/^[\\/]+/, "");
+  if (!rel) return root;
+  return root ? `${root}\\${rel}` : rel;
 }
 
 /**
@@ -376,14 +388,14 @@ export function buildChangeTree(
       const key = `${base}d:${acc.toLowerCase()}`;
       let node = siblings.find((n) => n.key === key && n.kind === "dir");
       if (!node) {
-        node = { key, kind: "dir", label: d, children: [] };
+        node = { key, kind: "dir", label: d, path: joinDir(c.rootPath, acc), children: [] };
         siblings.push(node);
       }
       siblings = node.children;
     }
     const fileKey = `${base}f:${String(c.path || rel).toLowerCase()}`;
     if (!siblings.some((n) => n.key === fileKey)) {
-      siblings.push({ key: fileKey, kind: "file", label: fileName, children: [], change: c });
+      siblings.push({ key: fileKey, kind: "file", label: fileName, path: "", children: [], change: c });
     }
   }
 
@@ -407,6 +419,7 @@ export function buildChangeTree(
     hasChildren: boolean;
     expanded: boolean;
     count: number;
+    path: string;
     change?: VcsChange;
   }
   const flat: FlatNode[] = [];
@@ -421,6 +434,7 @@ export function buildChangeTree(
       hasChildren,
       expanded,
       count: countNode(n),
+      path: n.path,
       change: n.change,
     });
     if (!hasChildren || !expanded) return;

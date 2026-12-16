@@ -73,48 +73,57 @@ import {
   warnings,
 } from "../store";
 import { cls, formatBytes, formatElapsed, isDoubleClick, pathTailParts, shortPath } from "../ui";
+import { AgentMenu } from "./AgentMenu";
 import { FileIcon, FolderIcon } from "./FileIcon";
+import { GLYPH, IconBadge, IconButton } from "./IconButton";
 import { ChildDirPane, DirBrowsePane, FileContentPane } from "./FilePreview";
 import { TreeGuides } from "./Tree";
 import { VcsView } from "./VcsPane";
 import { ZoomControl } from "./ZoomControl";
+import { tip } from "../tip";
 
 const POPUP = "min-w-(--z-208) rounded-(--z-8) border border-border bg-popover p-(--z-4) shadow-xl";
 const ITEM =
   "rounded-(--z-6) px-(--z-10) py-(--z-4) text-(length:--z-12) text-popover-foreground hover:bg-accent focus:bg-accent active:bg-accent/70";
 
-/** 分段控件的一段：选中态用卡片色浮在轨道上，比整块主色更轻。 */
-function Seg(props: { active: boolean; label: string; onPress: () => void; testID?: string }) {
+/** 分段控件的一段：图标 + tooltip，选中态用卡片色浮在轨道上。 */
+function Seg(props: {
+  active: boolean;
+  glyph: string;
+  label: string;
+  onPress: () => void;
+  testID?: string;
+  tooltip?: string;
+}) {
   return (
-    <View
+    <IconButton
       testID={props.testID}
+      glyph={props.glyph}
+      label={props.label}
+      tooltip={props.tooltip}
+      size={11}
+      tone={props.active ? "default" : "muted"}
       class={cls(
-        "rounded-(--z-4) px-(--z-6) py-(--z-2)",
+        "h-(--z-20) min-w-(--z-20) rounded-(--z-4) px-(--z-4)",
         props.active ? "bg-card shadow-sm" : "hover:bg-accent/70",
       )}
+      glyphClass={props.active ? "font-medium" : undefined}
       onPress={props.onPress}
-    >
-      <Text
-        class={cls(
-          "text-(length:--z-11)",
-          props.active ? "font-medium text-foreground" : "text-muted-foreground",
-        )}
-      >
-        {props.label}
-      </Text>
-    </View>
+    />
   );
 }
 
-/** 轻量文字按钮（工具条上的全展开 / 全收起）。 */
-function GhostButton(props: { label: string; onPress: () => void }) {
+/** 工具条上的全展开 / 全收起：只留图标，文案走 tooltip。 */
+function GhostButton(props: { glyph: string; label: string; onPress: () => void; testID?: string }) {
   return (
-    <View
-      class="rounded-(--z-4) px-(--z-6) py-(--z-2) hover:bg-accent active:bg-accent/70"
+    <IconButton
+      testID={props.testID}
+      glyph={props.glyph}
+      label={props.label}
+      size={11}
+      class="size-(--z-20)"
       onPress={props.onPress}
-    >
-      <Text class="text-(length:--z-10) text-muted-foreground">{props.label}</Text>
-    </View>
+    />
   );
 }
 
@@ -132,6 +141,17 @@ function ResultRow(props: { row: () => Row; guides?: number }) {
   const isSelected = () => selectedKeys().includes(r().key);
   // 该行属于多选且选中了多个文件：右键「打开」与双击都打开整组。
   const multiOpen = () => isSelected() && selectedFileCount() > 1;
+  // 交给 Agent 的路径：右键未选中行时只发这一行；已多选时发全部选中的文件（去重）。
+  const agentPaths = (): string[] => {
+    if (!isSelected()) return [r().path];
+    const keys = selectedKeys();
+    const out: string[] = [];
+    for (const row of rows()) {
+      if (!keys.includes(row.key)) continue;
+      if (!out.some((p) => p.toLowerCase() === row.path.toLowerCase())) out.push(row.path);
+    }
+    return out.length > 0 ? out : [r().path];
+  };
   // 文件就在根目录时 dir 等于 rootPath，与上一行的「分组 / 根」重复，不再展示。
   const relDir = () => {
     const d = r().dir;
@@ -150,7 +170,7 @@ function ResultRow(props: { row: () => Row; guides?: number }) {
           {props.guides ? <TreeGuides count={props.guides} /> : null}
           <View
             testID={`result-${r().name}`}
-            tooltip={r().path}
+            tooltip={tip(r().path)}
             class={cls(
               "flex-1 flex-row items-start gap-(--z-8) rounded-(--z-6) border px-(--z-6) py-(--z-4)",
               props.guides ? "px-(--z-4)" : "px-(--z-6)",
@@ -215,6 +235,7 @@ function ResultRow(props: { row: () => Row; guides?: number }) {
       <MenuItem class={ITEM} onSelect={() => openInPowerShell(r().path)}>
         <Text class="text-(length:--z-12)">PowerShell 打开</Text>
       </MenuItem>
+      <AgentMenu itemClass={ITEM} paths={agentPaths} />
       <MenuItem class={ITEM} onSelect={() => openElevated(r().path)}>
         <Text class="text-(length:--z-12)">管理员打开（白名单校验）</Text>
       </MenuItem>
@@ -277,26 +298,25 @@ function SectionView(props: { sectionKey: string; title: string; subtitle: strin
   );
 }
 
-/** 工具条上的「展示：树状 / 平铺」切换。 */
+/** 工具条上的「树状 / 平铺」切换。 */
 function ViewSeg() {
   return (
-    <>
-      <Text class="text-(length:--z-10) text-muted-foreground">展示</Text>
-      <View class="flex-row items-center gap-(--z-2) rounded-(--z-6) bg-muted p-(--z-2)">
-        <Seg
-          testID="view-tree"
-          active={viewMode() === "tree"}
-          label="树状"
-          onPress={() => switchViewMode("tree")}
-        />
-        <Seg
-          testID="view-flat"
-          active={viewMode() === "flat"}
-          label="平铺"
-          onPress={() => switchViewMode("flat")}
-        />
-      </View>
-    </>
+    <View class="flex-row items-center gap-(--z-2) rounded-(--z-6) bg-muted p-(--z-2)">
+      <Seg
+        testID="view-tree"
+        active={viewMode() === "tree"}
+        glyph={GLYPH.tree}
+        label="树状"
+        onPress={() => switchViewMode("tree")}
+      />
+      <Seg
+        testID="view-flat"
+        active={viewMode() === "flat"}
+        glyph={GLYPH.flat}
+        label="平铺"
+        onPress={() => switchViewMode("flat")}
+      />
+    </View>
   );
 }
 
@@ -423,15 +443,34 @@ export function SearchPane() {
           <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 6 * zoom() }}>
             <View class="flex-row items-center gap-(--z-6)" style={{ minWidth: 0 }}>
               <View class="flex-row items-center gap-(--z-2) rounded-(--z-6) bg-muted p-(--z-2)">
-                <Seg active={vcsTab() === "worktree"} label="工作区" onPress={() => switchVcsTab("worktree")} />
-                <Seg active={vcsTab() === "history"} label="历史" onPress={() => switchVcsTab("history")} />
+                <Seg
+                  testID="vcs-tab-worktree"
+                  active={vcsTab() === "worktree"}
+                  glyph={GLYPH.vcs}
+                  label="工作区"
+                  onPress={() => switchVcsTab("worktree")}
+                />
+                <Seg
+                  testID="vcs-tab-history"
+                  active={vcsTab() === "history"}
+                  glyph={GLYPH.history}
+                  label="历史"
+                  onPress={() => switchVcsTab("history")}
+                />
               </View>
-              <View class="flex-row items-center gap-(--z-2) rounded-(--z-4) border border-border bg-background px-(--z-6) py-(--z-2)" style={{ minWidth: 0 }}>
-                <Text class="text-(length:--z-10) text-muted-foreground truncate">范围：{scopeLabel()}</Text>
+              <View
+                testID="scope-label"
+                accessibilityLabel={`范围：${scopeLabel()}`}
+                tooltip={tip("当前生效范围，可在左侧选择文件夹调整")}
+                class="flex-row items-center gap-(--z-4) rounded-(--z-4) border border-border bg-background px-(--z-6) py-(--z-2)"
+                style={{ minWidth: 0 }}
+              >
+                <IconBadge glyph={GLYPH.scope} label="生效范围" size={11} />
+                <Text class="text-(length:--z-10) text-muted-foreground truncate">{scopeLabel()}</Text>
                 {vcsScopeReady() ? (
                   <View
                     testID="scope-clear"
-                    tooltip="清空范围，回到空态引导"
+                    tooltip={tip("清空范围，回到空态引导")}
                     class="size-(--z-16) shrink-0 items-center justify-center rounded-(--z-4) hover:bg-accent active:bg-accent/70"
                     onPress={() => clearFolderSelection()}
                   >
@@ -439,35 +478,42 @@ export function SearchPane() {
                   </View>
                 ) : null}
               </View>
-              <View class="rounded-(--z-4) border border-border bg-background px-(--z-6) py-(--z-2)">
-                <Text class="text-(length:--z-10) text-muted-foreground">{modeHint()}</Text>
-              </View>
+              <IconBadge
+                testID="mode-hint"
+                glyph={mode() === "vcs" ? GLYPH.vcs : mode() === "text" ? GLYPH.text : GLYPH.files}
+                label={modeHint()}
+                size={11}
+                class="rounded-(--z-4) border border-border bg-background px-(--z-6) py-(--z-2)"
+              />
             </View>
             <View class="flex-row items-center gap-(--z-6)">
               <ViewSeg />
               <View class="h-(--z-12) w-px bg-border" />
               {vcsTab() === "history" ? (
                 <>
-                  <Text class="text-(length:--z-10) text-muted-foreground">最近</Text>
                   <View class="flex-row items-center gap-(--z-2) rounded-(--z-6) bg-muted p-(--z-2)">
                     <Seg
                       active={vcsHistoryLimit() === 10}
-                      label="10 次"
+                      glyph="10"
+                      label="最近 10 次"
                       onPress={() => setVcsLimit(10)}
                     />
                     <Seg
                       active={vcsHistoryLimit() === 30}
-                      label="30 次"
+                      glyph="30"
+                      label="最近 30 次"
                       onPress={() => setVcsLimit(30)}
                     />
                     <Seg
                       active={vcsHistoryLimit() === 100}
-                      label="100 次"
+                      glyph="100"
+                      label="最近 100 次"
                       onPress={() => setVcsLimit(100)}
                     />
                   </View>
                   <View class="h-(--z-12) w-px bg-border" />
                   <GhostButton
+                    glyph={GLYPH.expand}
                     label="全展开"
                     onPress={() => {
                       expandAllVcsCommits();
@@ -475,6 +521,7 @@ export function SearchPane() {
                     }}
                   />
                   <GhostButton
+                    glyph={GLYPH.collapse}
                     label="全收起"
                     onPress={() => {
                       collapseAllVcsCommits(vcsVisibleCommits().map((c) => c.id));
@@ -484,8 +531,12 @@ export function SearchPane() {
                 </>
               ) : viewMode() === "tree" ? (
                 <>
-                  <GhostButton label="全展开" onPress={() => expandAllTree()} />
-                  <GhostButton label="全收起" onPress={() => collapseTree(vcsTreeCollapsibleKeys())} />
+                  <GhostButton glyph={GLYPH.expand} label="全展开" onPress={() => expandAllTree()} />
+                  <GhostButton
+                    glyph={GLYPH.collapse}
+                    label="全收起"
+                    onPress={() => collapseTree(vcsTreeCollapsibleKeys())}
+                  />
                 </>
               ) : null}
             </View>
@@ -493,24 +544,50 @@ export function SearchPane() {
         ) : (
           <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 6 * zoom() }}>
             <View class="flex-row items-center gap-(--z-6)" style={{ minWidth: 0 }}>
-              <View class="rounded-(--z-4) border border-border bg-background px-(--z-6) py-(--z-2)">
-                <Text class="text-(length:--z-10) text-muted-foreground">{modeHint()}</Text>
-              </View>
-              <View class="rounded-(--z-4) border border-border bg-background px-(--z-6) py-(--z-2)" style={{ minWidth: 0 }}>
-                <Text class="text-(length:--z-10) text-muted-foreground truncate">范围：{scopeLabel()}</Text>
+              <IconBadge
+                testID="mode-hint"
+                glyph={mode() === "vcs" ? GLYPH.vcs : mode() === "text" ? GLYPH.text : GLYPH.files}
+                label={modeHint()}
+                size={11}
+                class="rounded-(--z-4) border border-border bg-background px-(--z-6) py-(--z-2)"
+              />
+              <View
+                testID="scope-label"
+                accessibilityLabel={`范围：${scopeLabel()}`}
+                tooltip={tip("当前生效范围，可在左侧选择文件夹调整")}
+                class="flex-row items-center gap-(--z-4) rounded-(--z-4) border border-border bg-background px-(--z-6) py-(--z-2)"
+                style={{ minWidth: 0 }}
+              >
+                <IconBadge glyph={GLYPH.scope} label="生效范围" size={11} />
+                <Text class="text-(length:--z-10) text-muted-foreground truncate">{scopeLabel()}</Text>
               </View>
             </View>
             <View class="flex-row items-center gap-(--z-6)">
               <ViewSeg />
               <View class="h-(--z-12) w-px bg-border" />
-              <Text class="text-(length:--z-10) text-muted-foreground">分组方式</Text>
               <View class="flex-row items-center gap-(--z-2) rounded-(--z-6) bg-muted p-(--z-2)">
-                <Seg active={groupMode() === "root"} label="文件夹" onPress={() => switchGroupMode("root")} />
-                <Seg active={groupMode() === "ext"} label="后缀" onPress={() => switchGroupMode("ext")} />
-                <Seg active={groupMode() === "file"} label="文件" onPress={() => switchGroupMode("file")} />
+                <Seg
+                  active={groupMode() === "root"}
+                  glyph={GLYPH.scope}
+                  label="文件夹"
+                  onPress={() => switchGroupMode("root")}
+                />
+                <Seg
+                  active={groupMode() === "ext"}
+                  glyph={GLYPH.ext}
+                  label="后缀"
+                  onPress={() => switchGroupMode("ext")}
+                />
+                <Seg
+                  active={groupMode() === "file"}
+                  glyph={GLYPH.files}
+                  label="文件"
+                  onPress={() => switchGroupMode("file")}
+                />
               </View>
               <View class="h-(--z-12) w-px bg-border" />
               <GhostButton
+                glyph={GLYPH.expand}
                 label="全展开"
                 onPress={() => {
                   if (viewMode() === "tree") expandAllTree();
@@ -518,6 +595,7 @@ export function SearchPane() {
                 }}
               />
               <GhostButton
+                glyph={GLYPH.collapse}
                 label="全收起"
                 onPress={() => {
                   if (viewMode() === "tree") collapseTree(searchTreeCollapsibleKeys());
@@ -536,9 +614,14 @@ export function SearchPane() {
             <Text class="text-(length:--z-9) font-bold text-destructive">!</Text>
           </View>
           <Text class="flex-1 text-(length:--z-11) text-destructive">{errorText()}</Text>
-          <View class="shrink-0 rounded-(--z-4) border border-destructive/30 px-(--z-6) py-px hover:bg-destructive/15" onPress={() => showSettings.set(true)}>
-            <Text class="text-(length:--z-10) font-medium text-destructive">去设置</Text>
-          </View>
+          <IconButton
+            glyph={GLYPH.settings}
+            label="去设置"
+            size={12}
+            tone="danger"
+            class="size-(--z-20) rounded-(--z-4) border border-destructive/30 hover:bg-destructive/15"
+            onPress={() => showSettings.set(true)}
+          />
         </View>
       ) : null}
 
@@ -563,14 +646,15 @@ export function SearchPane() {
       {searchActive() ? (
       <View class="flex-row items-center gap-(--z-6) border-b border-border bg-card/60 px-(--z-8) py-(--z-4)">
         {browseDirPath() ? (
-          <View
+          <IconButton
             testID="back-to-folder"
-            tooltip="清空搜索并回到文件夹目录"
-            class="shrink-0 rounded-(--z-4) border border-border bg-background px-(--z-6) py-(--z-2) hover:bg-accent active:bg-accent/70"
+            glyph={GLYPH.back}
+            label="返回文件夹"
+            tooltip={"清空搜索并回到文件夹目录"}
+            size={12}
+            class="size-(--z-20) rounded-(--z-4) border border-border bg-background hover:bg-accent active:bg-accent/70"
             onPress={() => returnToBrowse()}
-          >
-            <Text class="text-(length:--z-10) text-muted-foreground">← 返回文件夹</Text>
-          </View>
+          />
         ) : null}
         <Text class="text-(length:--z-11) font-medium text-foreground">{rows().length} 条结果</Text>
         {rows().length > 0 ? (
@@ -582,8 +666,11 @@ export function SearchPane() {
           </View>
         ) : null}
         {truncated() ? (
-          <View class="rounded-full bg-warning/15 px-(--z-6) py-px">
-            <Text class="text-(length:--z-9) font-medium text-warning">已截断（达结果上限，可缩小范围或调高上限）</Text>
+          <View
+            tooltip={tip("已达结果上限，可缩小范围或在设置里调高上限")}
+            class="rounded-full bg-warning/15 px-(--z-6) py-px"
+          >
+            <Text class="text-(length:--z-9) font-medium text-warning">已截断</Text>
           </View>
         ) : null}
         {warnings().length > 0 ? (
@@ -594,29 +681,32 @@ export function SearchPane() {
         <View class="flex-1" />
         {selectedFileCount() > 1 ? (
           <View class="flex-row items-center gap-(--z-4)">
-            <View
+            <IconButton
               testID="open-selected"
-              class="rounded-(--z-4) bg-primary px-(--z-6) py-(--z-2) hover:bg-primary/90 active:bg-primary/80"
+              glyph={GLYPH.open}
+              label={
+                (config()?.settings.openWith ?? "").trim().toLowerCase() === "winc"
+                  ? `打开到 winc（${selectedFileCount()}）`
+                  : `打开选中项（${selectedFileCount()}）`
+              }
+              tooltip={`打开选中的 ${selectedFileCount()} 个文件`}
+              size={12}
+              tone="onPrimary"
+              class="size-(--z-20) rounded-(--z-4) bg-primary hover:bg-primary/90 active:bg-primary/80"
               onPress={() => openSelectedRows()}
-            >
-              <Text class="text-(length:--z-10) font-medium text-primary-foreground">
-                {(config()?.settings.openWith ?? "").trim().toLowerCase() === "winc"
-                  ? "打开到 winc"
-                  : "打开选中项"}
-                （{selectedFileCount()}）
-              </Text>
-            </View>
-            <View
+            />
+            <IconButton
               testID="clear-selected"
-              class="rounded-(--z-4) border border-border bg-background px-(--z-6) py-(--z-2) hover:bg-accent active:bg-accent/70"
+              glyph={GLYPH.clearSelection}
+              label="清空选择"
+              size={12}
+              class="size-(--z-20) rounded-(--z-4) border border-border bg-background hover:bg-accent active:bg-accent/70"
               onPress={() => clearRowSelection()}
-            >
-              <Text class="text-(length:--z-10) text-muted-foreground">清空选择</Text>
-            </View>
+            />
           </View>
         ) : null}
         <Text
-          tooltip={lastCommand()}
+          tooltip={tip(lastCommand())}
           class="max-w-(--z-240) font-mono text-(length:--z-9) text-muted-foreground/80 truncate"
         >
           {shortPath(lastCommand(), 60)}
@@ -691,15 +781,17 @@ export function SearchPane() {
         {loading() ? (
           <>
             <View class="size-(--z-6) rounded-full bg-warning" />
-            <Text class="text-(length:--z-10) text-muted-foreground">正在搜索…</Text>
+            <Text class="text-(length:--z-10) text-muted-foreground">搜索中…</Text>
             <View class="flex-1" />
-            <View
+            <IconButton
               testID="status-cancel"
-              class="rounded-(--z-4) px-(--z-6) py-px hover:bg-accent active:bg-accent/70"
+              glyph={GLYPH.cancel}
+              label="取消搜索"
+              size={11}
+              tone="primary"
+              class="size-(--z-20)"
               onPress={() => cancelSearch()}
-            >
-              <Text class="text-(length:--z-10) text-primary">取消</Text>
-            </View>
+            />
           </>
         ) : (
           <>
@@ -709,26 +801,28 @@ export function SearchPane() {
                 toolReady() ? "bg-success" : "bg-destructive",
               )}
             />
-            <Text class="text-(length:--z-10) text-muted-foreground">
-              {toolReady()
-                ? mode() === "files"
-                  ? `fd：${tools()?.fd.version || "已就绪"}`
-                  : `rg：${tools()?.rg.version || "已就绪"}`
-                : "工具未就绪"}
-            </Text>
+            <IconBadge
+              glyph={mode() === "text" ? GLYPH.text : GLYPH.files}
+              label={
+                toolReady()
+                  ? `${mode() === "files" ? "fd" : "rg"} ${tools()?.[mode() === "files" ? "fd" : "rg"].version || "已就绪"}`
+                  : "工具未就绪"
+              }
+              size={11}
+            />
             <View class="flex-1" />
-            <Text
+            <IconBadge
+              testID="status-help"
+              glyph={GLYPH.help}
+              label="操作说明"
               tooltip={
                 !searchActive() && browseDirPath()
-                  ? "左栏展示当前文件夹，单击文件夹在右侧查看下级；单击文件在右侧预览；双击用系统程序打开；「上级」返回上一级。"
+                  ? "单击文件夹在右侧看下级；单击文件预览；双击用系统程序打开；「上级」返回上一级。"
                   : "单击预览文件，双击用默认程序打开；Ctrl / Shift 多选；↑↓ 切换选中行，Enter 打开当前行；右键查看更多操作。"
               }
-              class="text-(length:--z-10) text-muted-foreground"
-            >
-              {!searchActive() && browseDirPath()
-                ? "单击文件夹看下级 · 单击文件预览 · 双击打开 · 上级返回"
-                : "单击预览 · 双击打开 · Ctrl/Shift 多选 · ↑↓ 选择 · Enter 打开 · 右键更多"}
-            </Text>
+              size={11}
+              class="size-(--z-20)"
+            />
           </>
         )}
         <ZoomControl />

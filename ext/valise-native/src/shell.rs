@@ -391,6 +391,27 @@ fn shell_execute(_path: &str) -> Result<(), String> {
     Err("「打开」目前只支持 Windows。".into())
 }
 
+/// 用系统协议处理程序打开 URL（例如 `workbuddy://task?...`）。
+pub fn open_url(url: &str) -> Result<(), String> {
+    if url.trim().is_empty() {
+        return Err("链接为空。".into());
+    }
+    #[cfg(windows)]
+    {
+        match win_open::execute(url) {
+            Ok(()) => Ok(()),
+            Err(31 | 1155) => Err(
+                "系统没有为这个协议注册处理程序。请确认 Agent 桌面端已安装并启动过一次。".into(),
+            ),
+            Err(n) => Err(format!("系统拒绝打开协议链接（ShellExecute 返回 {n}）。")),
+        }
+    }
+    #[cfg(not(windows))]
+    {
+        Err("目前只支持 Windows。".into())
+    }
+}
+
 #[cfg(windows)]
 mod win_open {
     //! 最小的 ShellExecuteW 绑定：只用来「用默认程序打开一个路径」。
@@ -420,9 +441,10 @@ mod win_open {
         OsStr::new(s).encode_wide().chain(std::iter::once(0)).collect()
     }
 
-    pub fn open(path: &str) -> Result<(), String> {
+    /// 原样执行 ShellExecuteW `open`：成功返回 `Ok(())`，失败返回返回值（≤ 32 的错误码）。
+    pub fn execute(target: &str) -> Result<(), isize> {
         let op = wide("open");
-        let file = wide(path);
+        let file = wide(target);
         let ret = unsafe {
             ShellExecuteW(
                 std::ptr::null_mut(),
@@ -434,9 +456,14 @@ mod win_open {
             )
         } as isize;
         if ret > OK_THRESHOLD {
-            return Ok(());
+            Ok(())
+        } else {
+            Err(ret)
         }
-        Err(match ret {
+    }
+
+    pub fn open(path: &str) -> Result<(), String> {
+        execute(path).map_err(|ret| match ret {
             2 => "找不到该文件（错误 2），可能刚被移动或删除。".to_string(),
             3 => "找不到能打开它的程序（错误 3），该后缀可能没有文件关联。".to_string(),
             5 => "系统拒绝访问（错误 5），检查文件权限。".to_string(),

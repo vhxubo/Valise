@@ -9,7 +9,7 @@
  */
 
 import { Text, View } from "nsh";
-import { Button, Input, TitleBar } from "nsh/base";
+import { Input, TitleBar } from "nsh/base";
 
 import {
   clearSearch,
@@ -26,6 +26,8 @@ import {
   vcsScopeReady,
 } from "../store";
 import { cls } from "../ui";
+import { GLYPH, IconButton } from "./IconButton";
+import { tip } from "../tip";
 
 /** 标题栏高度（点），与 App.tsx 里 Window 的 titleBar.height 保持一致。 */
 export const TITLEBAR_HEIGHT = 32;
@@ -50,46 +52,42 @@ function SidebarIcon(props: { open: boolean }) {
   );
 }
 
-/** 标题栏里的模式分段：固定 11px 字号、22px 高，选中态用卡片色浮在轨道上。 */
-function TitleSeg(props: { active: boolean; label: string; onPress: () => void; testID: string }) {
+/** 标题栏里的模式分段：图标 + tooltip，固定 22px 高，不参与内容区缩放。 */
+function TitleSeg(props: {
+  active: boolean;
+  glyph: string;
+  label: string;
+  onPress: () => void;
+  testID: string;
+}) {
   return (
-    <View
+    <IconButton
       testID={props.testID}
+      glyph={props.glyph}
+      label={props.label}
+      size={11}
+      fixed
+      tone={props.active ? "default" : "muted"}
       class={cls(
-        "h-[22px] flex-row items-center rounded-[4px] px-2",
+        "h-[22px] min-w-[24px] rounded-[4px] px-1.5",
         props.active ? "bg-card shadow-sm" : "hover:bg-accent/70",
       )}
+      glyphClass={props.active ? "font-medium" : undefined}
       onPress={props.onPress}
-    >
-      <Text
-        class={cls(
-          "text-[11px] leading-none",
-          props.active ? "font-medium text-foreground" : "text-muted-foreground",
-        )}
-      >
-        {props.label}
-      </Text>
-    </View>
+    />
   );
 }
 
-/** 标题栏右侧的工具状态：小圆点 + 工具名，悬浮显示版本或缺失提示。 */
+/** 标题栏右侧的工具状态：只留状态点，名称与版本走 tooltip。 */
 function ToolDot(props: { name: string; ok: () => boolean; tip: () => string }) {
   return (
     <View
       testID={`title-tool-${props.name}`}
-      tooltip={props.tip()}
-      class="h-[22px] flex-row items-center gap-1 rounded-[4px] px-1.5"
+      accessibilityLabel={props.name}
+      tooltip={tip(props.tip())}
+      class="h-[22px] w-[14px] items-center justify-center rounded-[4px]"
     >
       <View class={cls("size-[6px] rounded-full", props.ok() ? "bg-success" : "bg-destructive")} />
-      <Text
-        class={cls(
-          "text-[10px] font-medium leading-none",
-          props.ok() ? "text-success" : "text-destructive",
-        )}
-      >
-        {props.name}
-      </Text>
     </View>
   );
 }
@@ -116,46 +114,57 @@ export function AppTitleBar() {
 
   return (
     <TitleBar testID="app-titlebar" class="h-8 flex-row items-center gap-1.5 border-b border-border bg-sidebar">
+      {/* 左侧区：与右侧等分弹性空间，侧栏开关与模式切换靠左 */}
+      <View class="flex-1 flex-row items-center gap-1.5" style={{ minWidth: 0 }}>
+        <View
+          testID="sidebar-toggle"
+          role="button"
+          accessibilityLabel={sidebarOpen() ? "收起侧边栏" : "展开侧边栏"}
+          tooltip={tip(sidebarOpen() ? "收起侧边栏" : "展开侧边栏")}
+          class="ml-1.5 size-7 shrink-0 items-center justify-center rounded-md hover:bg-accent active:bg-accent/70"
+          onPress={() => toggleSidebar()}
+        >
+          <SidebarIcon open={sidebarOpen()} />
+        </View>
+
+        <View class="h-4 w-px shrink-0 bg-border" />
+
+        {/* 一级模式：变更 / 文件名 / 文本，集中在标题栏，省掉主区域顶部的模式行 */}
+        <View class="h-[26px] shrink-0 flex-row items-center gap-0.5 rounded-md bg-muted p-0.5">
+          <TitleSeg
+            testID="mode-vcs"
+            active={mode() === "vcs"}
+            glyph={GLYPH.vcs}
+            label="变更"
+            onPress={() => switchMode("vcs")}
+          />
+          <TitleSeg
+            testID="mode-files"
+            active={mode() === "files"}
+            glyph={GLYPH.files}
+            label="文件名"
+            onPress={() => switchMode("files")}
+          />
+          <TitleSeg
+            testID="mode-text"
+            active={mode() === "text"}
+            glyph={GLYPH.text}
+            label="文本"
+            onPress={() => switchMode("text")}
+          />
+        </View>
+      </View>
+
+      {/* 中部搜索胶囊：定宽 380px 居中，两侧剩余空白都是可拖动标题栏。
+          输入框与清空、搜索按钮收进同一个圆角外框，视觉整齐且不抢宽度。 */}
       <View
-        testID="sidebar-toggle"
-        role="button"
-        accessibilityLabel={sidebarOpen() ? "收起侧边栏" : "展开侧边栏"}
-        tooltip={sidebarOpen() ? "收起侧边栏" : "展开侧边栏"}
-        class="ml-1.5 size-7 shrink-0 items-center justify-center rounded-md hover:bg-accent active:bg-accent/70"
-        onPress={() => toggleSidebar()}
+        testID="search-bar"
+        class="h-[26px] flex-row items-center gap-1 rounded-full border border-border bg-background pl-3 pr-[3px]"
+        style={{ flexBasis: 380, flexGrow: 1, flexShrink: 1, maxWidth: 380, minWidth: 0 }}
       >
-        <SidebarIcon open={sidebarOpen()} />
-      </View>
-
-      <View class="h-4 w-px shrink-0 bg-border" />
-
-      {/* 一级模式：变更 / 文件名 / 文本，集中在标题栏，省掉主区域顶部的模式行 */}
-      <View class="h-[26px] shrink-0 flex-row items-center gap-0.5 rounded-md bg-muted p-0.5">
-        <TitleSeg
-          testID="mode-vcs"
-          active={mode() === "vcs"}
-          label="变更"
-          onPress={() => switchMode("vcs")}
-        />
-        <TitleSeg
-          testID="mode-files"
-          active={mode() === "files"}
-          label="文件名"
-          onPress={() => switchMode("files")}
-        />
-        <TitleSeg
-          testID="mode-text"
-          active={mode() === "text"}
-          label="文本"
-          onPress={() => switchMode("text")}
-        />
-      </View>
-
-      {/* 搜索命令区：输入框吃掉剩余宽度，右侧紧跟清空与搜索 / 刷新按钮 */}
-      <View class="flex-1 flex-row items-center gap-1" style={{ minWidth: 0 }}>
         <Input
           testID="search-input"
-          class="h-[26px] rounded-[5px] border border-input bg-background px-2 text-[12px] text-foreground"
+          class="h-[24px] flex-1 border-0 bg-transparent px-0 text-[12px] text-foreground"
           style={{ flex: 1, minWidth: 0 }}
           value={query()}
           placeholder={searchPlaceholder()}
@@ -165,19 +174,21 @@ export function AppTitleBar() {
         {query() ? (
           <View
             testID="search-clear"
-            tooltip="清空搜索"
-            class="size-[22px] shrink-0 items-center justify-center rounded-[4px] hover:bg-accent active:bg-accent/70"
+            tooltip={tip("清空搜索")}
+            class="size-[20px] shrink-0 items-center justify-center rounded-full hover:bg-accent active:bg-accent/70"
             onPress={() => clearSearch()}
           >
             <Text class="text-[13px] leading-none text-muted-foreground">×</Text>
           </View>
         ) : null}
-        <Button
+        <View
           testID="search-button"
-          tooltip={vcsBlocked() ? "先在左侧选择文件夹，或点「查看全部变更」" : undefined}
+          role="button"
+          accessibilityLabel={searchLabel()}
+          tooltip={tip(vcsBlocked() ? "先在左侧选择文件夹，或点「查看全部变更」" : searchLabel())}
           class={cls(
-            "h-[26px] shrink-0 items-center justify-center rounded-[5px] px-3",
-            vcsBlocked() ? "bg-muted opacity-60" : "bg-primary hover:bg-primary/90 active:bg-primary/80",
+            "h-[20px] w-[22px] shrink-0 items-center justify-center rounded-full p-0",
+            vcsBlocked() ? "bg-muted" : "bg-primary hover:bg-primary/90 active:bg-primary/80",
           )}
           onPress={() => {
             if (vcsBlocked()) return;
@@ -190,13 +201,16 @@ export function AppTitleBar() {
               vcsBlocked() ? "text-muted-foreground" : "text-primary-foreground",
             )}
           >
-            {searchLabel()}
+            {mode() === "vcs" ? GLYPH.refresh : GLYPH.search}
           </Text>
-        </Button>
+        </View>
       </View>
 
-      {/* 右侧功能区：工具就绪状态 + 设置入口，紧贴系统窗口按钮左侧 */}
-      <View class="mr-1.5 shrink-0 flex-row items-center gap-1">
+      {/* 右侧功能区：与左侧等分弹性空间，工具状态 + 设置靠右，紧贴系统窗口按钮左侧 */}
+      <View
+        class="mr-1.5 flex-1 flex-row items-center justify-end gap-1"
+        style={{ minWidth: 0 }}
+      >
         <ToolDot
           name="fd"
           ok={() => !!tools()?.fd.available}
@@ -208,16 +222,15 @@ export function AppTitleBar() {
           tip={() => (tools()?.rg.available ? `rg ${tools()?.rg.version || ""}` : "未检测到 rg")}
         />
         <View class="h-4 w-px bg-border" />
-        <View
+        <IconButton
           testID="titlebar-settings"
-          role="button"
-          accessibilityLabel="设置"
-          tooltip="设置"
-          class="h-[24px] flex-row items-center rounded-[4px] px-2 hover:bg-accent active:bg-accent/70"
+          glyph={GLYPH.settings}
+          label="设置"
+          size={14}
+          fixed
+          class="size-[24px] hover:bg-accent active:bg-accent/70"
           onPress={() => showSettings.set(true)}
-        >
-          <Text class="text-[12px] font-medium leading-none text-foreground">设置</Text>
-        </View>
+        />
       </View>
     </TitleBar>
   );

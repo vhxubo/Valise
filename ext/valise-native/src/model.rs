@@ -211,6 +211,22 @@ impl Default for CustomMenu {
     }
 }
 
+/// 一个可接收选中文件 / 文件夹的桌面 Agent（右键「发送到 Agent」）。
+#[derive(Debug, Clone, Serialize, Deserialize, JsObject)]
+#[serde(rename_all = "camelCase")]
+pub struct AgentInfo {
+    /// 稳定 id：`workbuddy` / `workbuddy-ai`。
+    pub id: String,
+    /// 菜单展示名。
+    pub name: String,
+    /// 调起用的 URL 协议（`workbuddy` / `workbuddy-ai`）。
+    pub scheme: String,
+    /// 本机是否可用（协议已注册或安装目录存在）。
+    pub installed: bool,
+    /// 状态说明（安装位置或未检测到安装的提示）。
+    pub detail: String,
+}
+
 /// 应用配置，落盘在 `%LOCALAPPDATA%\Valise\config.json`。
 #[derive(Debug, Clone, Serialize, Deserialize, JsObject)]
 #[serde(rename_all = "camelCase", default)]

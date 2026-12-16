@@ -51,7 +51,7 @@ test("变更模式：工作区状态列表、diff 预览与右键菜单", async 
 
   // 加载后自动选中第一个变更（app.txt）并展示工作区 diff。
   await app.waitUntil(() => app.texts().join("\n").includes("+line3"), { timeout: 15000 });
-  expect(app.texts().join("\n")).toContain("打开");
+  expect(app.shows("id:vcs-open")).toBe(true);
 
   // 右键未跟踪文件：先选中它并加载合成的新增 diff，菜单里提供打开入口。
   await app.rightClick("id:vcs-row-notes.txt");
@@ -59,6 +59,27 @@ test("变更模式：工作区状态列表、diff 预览与右键菜单", async 
   await app.waitUntil(() => app.texts().join("\n").includes("+untracked note"), {
     timeout: 15000,
   });
+  await app.keyboard.press("escape");
+});
+
+test("变更模式：树状视图目录行右键提供压缩到 zip", async () => {
+  const app = await boot();
+  await bindAndScope(app, GIT_FIXTURE, "git-demo");
+
+  await app.press("变更");
+  await app.waitUntil(() => app.texts().join("\n").includes("3 个文件有修改"), { timeout: 20000 });
+  // 历史提交里有 docs/readme.md，切到树状视图后 docs 是目录行。
+  await app.press("历史");
+  await app.waitUntil(() => app.texts().join("\n").includes("second commit"), { timeout: 20000 });
+  await app.press("id:view-tree");
+  await app.waitUntil(() => app.shows("id:vcs-tree-docs"), { timeout: 8000 });
+
+  await app.rightClick("id:vcs-tree-docs");
+  await app.waitUntil(() => app.texts().includes("压缩到 zip"), { timeout: 8000 });
+  const menuTexts = app.texts();
+  expect(menuTexts).toContain("压缩到 zip");
+  expect(menuTexts).toContain("PowerShell 打开");
+  expect(menuTexts).toContain("复制路径");
   await app.keyboard.press("escape");
 });
 
@@ -73,7 +94,7 @@ test("变更模式：工作区状态标签默认全选，点击反选筛选列�
   expect(texts).toContain("app.txt");
   expect(texts).toContain("staged.txt");
   expect(texts).toContain("notes.txt");
-  expect(texts).not.toContain("恢复全选");
+  expect(app.shows("id:vcs-status-reset")).toBe(false);
 
   // 点击「修改」标签反选：app.txt 从列表消失，自动改选第一个可见文件。
   await app.press("id:vcs-status-M");
@@ -81,12 +102,12 @@ test("变更模式：工作区状态标签默认全选，点击反选筛选列�
   texts = app.texts().join("\n");
   expect(texts).toContain("staged.txt");
   expect(texts).toContain("notes.txt");
-  expect(texts).toContain("恢复全选");
+  expect(app.shows("id:vcs-status-reset")).toBe(true);
 
   // 再点一次恢复显示。
   await app.press("id:vcs-status-M");
   await app.waitUntil(() => app.texts().join("\n").includes("app.txt"), { timeout: 8000 });
-  expect(app.texts().join("\n")).not.toContain("恢复全选");
+  expect(app.shows("id:vcs-status-reset")).toBe(false);
 
   // 同时反选两个状态后，用「恢复全选」一次恢复。
   await app.press("id:vcs-status-M");
@@ -164,7 +185,7 @@ test("变更模式：右键工作区入口、暂存 / 取消暂存刷新与丢�
   await bindAndScope(app, GIT_FIXTURE, "git-demo");
   await app.press("变更");
   await app.waitUntil(() => app.texts().join("\n").includes("3 个文件有修改"), { timeout: 20000 });
-  await app.waitUntil(() => app.texts().includes("提交(1)"), { timeout: 8000 });
+  await app.waitUntil(() => app.accessibility("id:vcs-commit")?.label === "提交(1)", { timeout: 8000 });
   await app.waitUntil(() => app.texts().join("\n").includes("+line3"), { timeout: 15000 });
 
   // 右键未暂存修改：出现暂存 / 丢弃更改…
@@ -190,11 +211,11 @@ test("变更模式：右键工作区入口、暂存 / 取消暂存刷新与丢�
 
   // 用 diff 头部「暂存」：提交计数 1 → 2，并出现「取消暂存」。
   await app.press("id:vcs-stage");
-  await app.waitUntil(() => app.texts().includes("提交(2)"), { timeout: 10000 });
+  await app.waitUntil(() => app.accessibility("id:vcs-commit")?.label === "提交(2)", { timeout: 10000 });
   await app.waitUntil(() => app.shows("id:vcs-unstage"), { timeout: 8000 });
   // 取消暂存：恢复原状态（提交计数回到 1，工作区仍有 +line3）。
   await app.press("id:vcs-unstage");
-  await app.waitUntil(() => app.texts().includes("提交(1)"), { timeout: 10000 });
+  await app.waitUntil(() => app.accessibility("id:vcs-commit")?.label === "提交(1)", { timeout: 10000 });
   await app.waitUntil(() => app.shows("id:vcs-stage"), { timeout: 8000 });
   await app.waitUntil(() => app.texts().join("\n").includes("+line3"), { timeout: 15000 });
 
@@ -294,7 +315,7 @@ test("变更模式默认不加载全部：空态引导、选中文件夹才展�
   await app.press("id:vcs-show-all");
   await app.waitUntil(() => app.texts().join("\n").includes("个文件有修改"), { timeout: 30000 });
   expect(app.shows("id:vcs-guide")).toBe(false);
-  expect(app.texts().join("\n")).toContain("范围：全部文件夹");
+  expect(app.accessibility("id:scope-label")?.label).toBe("范围：全部文件夹");
 });
 
 test("变更模式：Shift 连选多个文件夹刷新为多个文件夹的变更", async () => {

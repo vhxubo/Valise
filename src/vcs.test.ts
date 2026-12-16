@@ -250,3 +250,29 @@ test("变更文件树：目录层级、树状前缀与折叠", () => {
   const other = buildChangeTree(list, { [docs.key]: true }, "other");
   expect(other.some((r) => r.label === "c.md")).toBe(true);
 });
+
+test("变更文件树：目录行带绝对路径，供右键压缩 zip 使用", () => {
+  const list = [
+    change(),
+    change({ name: "b.rs", relativePath: "src\\b.rs", path: "C:\\repo\\src\\b.rs" }),
+    change({
+      name: "c.md",
+      relativePath: "docs\\api\\c.md",
+      path: "C:\\repo\\docs\\api\\c.md",
+    }),
+  ];
+  const tree = buildChangeTree(list);
+  expect(tree.find((r) => r.label === "src")!.path).toBe("C:\\repo\\src");
+  expect(tree.find((r) => r.label === "docs")!.path).toBe("C:\\repo\\docs");
+  expect(tree.find((r) => r.label === "api")!.path).toBe("C:\\repo\\docs\\api");
+  // 文件行自身不带目录路径，仍用 change.path。
+  const file = tree.find((r) => r.label === "a.ts")!;
+  expect(file.path).toBe("");
+  expect(file.change!.path).toBe("C:\\repo\\src\\a.ts");
+
+  // 根目录路径去掉尾部斜杠后再拼接，避免出现双分隔符。
+  const rooted = buildChangeTree([
+    change({ rootPath: "C:\\repo\\", relativePath: "src\\a.ts", path: "C:\\repo\\src\\a.ts" }),
+  ]);
+  expect(rooted.find((r) => r.label === "src")!.path).toBe("C:\\repo\\src");
+});
