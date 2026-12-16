@@ -21,6 +21,25 @@ winget install BurntSushi.ripgrep.MSVC
 
 配置保存在 `%LOCALAPPDATA%\Valise\config.json`。
 
+## 发布与自动更新
+
+发布由 GitHub Actions（`.github/workflows/release.yml`）完成，使用 `gh` 把产物上传到 GitHub Release：
+
+1. 在 `nsh.json` 递增 `version`（semver）与 `build`。
+2. 提交后打同名 tag：`git tag v<version> && git push origin v<version>`。
+3. 工作流校验 tag 与 `nsh.json` 版本一致，执行 `nsh check` / `nsh build --release` / `nsh package --target windows`，生成 `latest.json`，然后创建或更新同 tag 的 Release。
+
+Release 附件：
+
+- `Valise.zip`：常规版（解压即用）。
+- `Valise-<version>-windows-x86_64.zip`：自更新包，由 `latest.json` 引用。
+- `latest.json`：更新清单。
+- `Valise-setup.exe` / `Valise-single.exe`：构建产出时附带。
+
+客户端启动时静默检查更新；也可在「设置」里点「检查更新」。发现新版本时由 NSH 内置提示询问，用户可选择跳过、稍后提醒、后台下载并在退出时安装，或立即安装并重启。
+
+> 自动更新读取 `https://github.com/vhxubo/Valise/releases/latest/download/latest.json`，要求仓库公开，且发布不能是草稿或预发布。私有仓库下更新检查会失败（不打断使用）。
+
 ## 托盘与后台运行
 
 - 关闭主窗口只隐藏到系统托盘，进程继续在后台运行；终端会话、搜索状态与配置都保留。

@@ -2,6 +2,7 @@
 
 import { Scroll, Text, View, signal } from "nsh";
 import { Button, Dialog, Input } from "nsh/base";
+import { promptForUpdate } from "nsh/updater";
 import type { CustomMenu, Settings } from "valise-native";
 
 import { config, saveMenus, saveSettings, showSettings, tools } from "../store";
@@ -547,6 +548,9 @@ export function SettingsPanel() {
             配置保存在 %LOCALAPPDATA%\Valise\config.json
           </Text>
           <View class="flex-1" />
+          <Button class={BTN_OUTLINE} onPress={() => promptForUpdate()}>
+            <Text class="text-[12px] font-medium text-foreground">检查更新</Text>
+          </Button>
           <Button class={BTN_OUTLINE} onPress={close}>
             <Text class="text-[12px] font-medium text-foreground">取消</Text>
           </Button>

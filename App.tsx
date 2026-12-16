@@ -3,6 +3,7 @@
 import { View, mount } from "nsh";
 import { ResizablePanel, ResizablePanelGroup } from "nsh/base";
 import { Window, type WindowOptions } from "nsh/desktop";
+import { promptForUpdate, shellInfo } from "nsh/updater";
 
 import { AppTitleBar, TITLEBAR_HEIGHT } from "./src/components/AppTitleBar";
 import { Dialogs } from "./src/components/Dialogs";
@@ -32,6 +33,11 @@ import { hideMainWindow, registerMainWindowOpener, setupTray } from "./src/tray"
 
 // 启动时读配置、探测 fd/rg；失败信息会显示在主区域顶部。
 boot();
+
+// 后台静默检查更新：已是最新 / 检查失败 / 用户跳过时不弹窗；
+// 用户选择自动更新后，更新会在后台下载并在退出时安装。
+// 开发 / 测试运行没有已安装外壳版本，跳过以免多余请求。
+if (shellInfo().version) void promptForUpdate({ quiet: true });
 
 /** 主窗口选项：初始声明与托盘唤回重建共用同一套。 */
 const MAIN_WINDOW: WindowOptions = {
