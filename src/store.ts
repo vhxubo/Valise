@@ -54,10 +54,11 @@ import {
 import {
   buildChangeSections,
   buildChangeTree,
+  commitKey,
   diffStats,
   filterChanges,
   filterCommits,
-  isGitStaged,
+  isCommittable,
   parseDiffLines,
   statusSummary,
   type VcsRowMenuItem,
@@ -175,6 +176,10 @@ export const textResult = signal<TextSearchResult | null>(null);
  * false 时左栏展示当前文件夹的目录条目（浏览态），没有浏览目录则显示空态。
  */
 export const searchActive = signal(false);
+/** 文本模式下替换栏是否展开、替换输入框内容、替换请求是否正在进行。 */
+export const replaceOpen = signal(false);
+export const replaceText = signal("");
+export const replacing = signal(false);
 // ---- 变更模式（git / svn）状态 ----
 /**
  * 用户显式点击「全部文件夹 / 查看全部变更」后才为 true；默认不选中任何文件夹，
@@ -198,6 +203,14 @@ export const vcsCollapsedCommits = signal<Record<string, boolean>>({});
  * 点击某个状态标签把它加入 / 移出这里，列表只显示未被排除的状态。
  */
 export const vcsExcludedStatuses = signal<string[]>([]);
+/** 勾选待提交的工作区变更（key 为小写绝对路径，见 `commitKey`）。 */
+export const vcsCommitSelection = signal<string[]>([]);
+/** 提交弹窗开关、说明草稿、行内错误与提交中状态。 */
+export const commitOpen = signal(false);
+export const commitSubject = signal("");
+export const commitBody = signal("");
+export const commitError = signal("");
+export const commitBusy = signal(false);
 export const collapsed = signal<Record<string, boolean>>({});
 /** 左侧栏分组的折叠状态（按分组 id，缺省为展开）。纯界面态，不落盘。 */
 export const collapsedGroups = signal<Record<string, boolean>>({});
@@ -798,8 +811,7 @@ async function loadBrowseDir(path: string) {
 }
 
 /** 退出文件夹浏览态（清空当前目录 / 子目录与右栏预览，不动搜索结果）。 */
-function exitBrowseState() {
-  browseSeq += 1;
+function exitBrowseState() {  browseSeq += 1;
   browseDirPath.set("");
   browseDirData.set(null);
   browseDirSelected.set("");
@@ -822,6 +834,7 @@ export async function openFolderBrowse(folderId: string, path: string) {
     return;
   }
   query.set("");
+  resetReplace();
   searchSeq += 1;
   loading.set(false);
   searchActive.set(false);
@@ -1076,9 +1089,17 @@ export function returnToBrowse() {
   loading.set(false);
   searchActive.set(false);
   query.set("");
+  resetReplace();
   clearRowSelection();
   clearBrowseChild();
   void refreshBrowseDir();
+}
+
+/** 收起替换栏并清空替换内容（切换模式 / 退出搜索态时调用）。 */
+function resetReplace() {
+  replaceOpen.set(false);
+  replaceText.set("");
+  replacing.set(false);
 }
 
 /** 清空搜索词：若处于搜索态则回到浏览态（或空态）；浏览态下只清输入框，不动目录与预览。 */
@@ -1086,6 +1107,7 @@ export function clearSearch() {
   searchSeq += 1;
   loading.set(false);
   query.set("");
+  resetReplace();
   if (mode() === "vcs") return;
   if (!searchActive()) return;
   searchActive.set(false);
@@ -1329,6 +1351,7 @@ export function switchMode(next: SearchMode) {
   treeCollapsed.set({});
   searchActive.set(false);
   query.set("");
+  resetReplace();
   clearRowSelection();
   vcsSelected.set(null);
   vcsDiff.set(null);
@@ -1838,7 +1861,36 @@ function resetVcsScope() {
   vcsSelected.set(null);
   vcsDiff.set(null);
   vcsExcludedStatuses.set([]);
+  resetVcsCommitState();
   errorText.set(null);
+}
+
+/** 清空提交勾选与弹窗状态（切换范围 / 页签时调用）。 */
+function resetVcsCommitState() {
+  vcsCommitSeen = new Set();
+  vcsCommitSelection.set([]);
+  commitOpen.set(false);
+  commitSubject.set("");
+  commitBody.set("");
+  commitError.set("");
+  commitBusy.set(false);
+}
+
+/** 上一次工作区状态里出现过的可提交 key，用来识别新出现的变更并默认勾选。 */
+let vcsCommitSeen: Set<string> = new Set();
+
+/** 工作区状态刷新后同步提交勾选：首次默认全选可提交项；之后保留已勾选项、新出现的默认勾选、移除已不存在的。 */
+function syncVcsCommitSelection(res: VcsStatusResult) {
+  const keys = res.changes.filter(isCommittable).map(commitKey);
+  const prev = vcsCommitSelection();
+  const initialized = vcsCommitSeen.size > 0 || prev.length > 0;
+  if (!initialized) {
+    vcsCommitSelection.set(keys);
+  } else {
+    const prevSet = new Set(prev);
+    vcsCommitSelection.set(keys.filter((k) => prevSet.has(k) || !vcsCommitSeen.has(k)));
+  }
+  vcsCommitSeen = new Set(keys);
 }
 
 /** 工作区页里第一个可见的变更（用于加载后自动选中并展示 diff）。 */
@@ -1893,6 +1945,7 @@ export async function loadVcs() {
       vcsStatus.set(r);
       vcsHistory.set(null);
       vcsCollapsedCommits.set({});
+      syncVcsCommitSelection(r);
       const first = firstVisibleChange(r, filter, vcsExcludedStatuses());
       if (first) selectVcsChange(first);
     } else {
@@ -1901,6 +1954,7 @@ export async function loadVcs() {
       vcsHistory.set(r);
       vcsStatus.set(null);
       vcsCollapsedCommits.set({});
+      resetVcsCommitState();
       const first = firstHistoryChange(r, filter);
       if (first) selectVcsChange(first);
     }
@@ -1933,6 +1987,7 @@ export function switchVcsTab(next: VcsTab) {
   vcsSelected.set(null);
   vcsDiff.set(null);
   vcsExcludedStatuses.set([]);
+  resetVcsCommitState();
   loadVcs();
 }
 
@@ -2096,6 +2151,86 @@ export function isVcsSelected(change: VcsChange): boolean {
     (sel.commitId || "") === (change.commitId || "") &&
     sel.path.toLowerCase() === change.path.toLowerCase()
   );
+}
+
+// ---- 文本替换（仅文本搜索模式） --------------------------------------------
+
+/** 当前搜索范围对应的 groupIds / folderIds（与 runSearch 保持一致）。 */
+function replaceScopeIds(): { groupIds: string[]; folderIds: string[] } | null {
+  const cfg = config();
+  if (!cfg) return null;
+  return {
+    groupIds: allFoldersSelected() ? cfg.groups.map((g) => g.id) : cfg.activeGroups,
+    folderIds: selectedFolderIds(),
+  };
+}
+
+/** 切换文本模式替换栏的展开状态。 */
+export function toggleReplaceBar() {
+  if (mode() !== "text") return;
+  replaceOpen.set(!replaceOpen());
+}
+
+/** 替换全部：先预检统计命中文件与次数，确认后写盘并刷新结果与预览。 */
+export async function askReplaceAll() {
+  if (mode() !== "text" || replacing()) return;
+  const q = query().trim();
+  if (!q) {
+    toast("请先输入要搜索的内容", "error");
+    return;
+  }
+  const next = replaceText();
+  if (q === next) {
+    toast("替换内容与原内容相同", "error");
+    return;
+  }
+  const scope = replaceScopeIds();
+  if (!scope) return;
+  replacing.set(true);
+  try {
+    const plan = await Valise.replaceText(q, next, scope.groupIds, scope.folderIds, true);
+    if (plan.replacements === 0) {
+      toast(`没有找到可替换的「${q}」`);
+      return;
+    }
+    const action = next === "" ? "删除" : `替换为「${next}」`;
+    const warn = plan.warnings.length > 0 ? `\n注意：${plan.warnings[0]}` : "";
+    askConfirm(
+      "替换全部",
+      `将在 ${plan.files.length} 个文件中把「${q}」${action}，共 ${plan.replacements} 处。\n此操作会直接修改磁盘文件且不可撤销，建议先提交或备份。${warn}`,
+      "全部替换",
+      () => {
+        void applyReplaceAll(q, next);
+      },
+    );
+  } catch (e) {
+    alert("替换失败", errText(e));
+  } finally {
+    replacing.set(false);
+  }
+}
+
+/** 执行文本替换，并按磁盘最新内容刷新搜索结果与当前预览。 */
+async function applyReplaceAll(q: string, next: string) {
+  const scope = replaceScopeIds();
+  if (!scope) return;
+  replacing.set(true);
+  try {
+    const r = await Valise.replaceText(q, next, scope.groupIds, scope.folderIds, false);
+    if (r.replacements === 0) {
+      toast(`没有找到可替换的「${q}」`);
+    } else {
+      toast(`已替换 ${r.replacements} 处，修改 ${r.filesChanged} 个文件`);
+    }
+    if (r.warnings.length > 0) {
+      alert(r.replacements > 0 ? "部分文件未替换" : "替换失败", r.warnings.join("\n"));
+    }
+    await refreshCurrentList();
+  } catch (e) {
+    alert("替换失败", errText(e));
+  } finally {
+    replacing.set(false);
+  }
 }
 
 // ---- 文件操作（重命名 / 删除到回收站） ------------------------------------
@@ -2319,63 +2454,157 @@ export async function executeVcsAction(
   }
 }
 
-/** 当前可用于提交的 git 仓库（优先有已暂存改动的；svn / 历史页不显示提交入口）。 */
-export const vcsCommitRepo = computed<VcsRepoInfo | null>(() => {
-  if (vcsTab() !== "worktree") return null;
-  const repos = (vcsStatus()?.repos ?? []).filter((r) => r.kind.toLowerCase() === "git");
-  if (repos.length === 0) return null;
-  const changes = vcsStatus()?.changes ?? [];
-  const withStaged = repos.find((repo) => {
-    const root = repo.repoRoot.toLowerCase();
-    return changes.some(
-      (c) =>
-        c.repoKind.toLowerCase() === "git" &&
-        c.repoRoot.toLowerCase() === root &&
-        isGitStaged(c),
-    );
-  });
-  return withStaged ?? repos[0];
-});
-
-/** 该仓库已暂存的文件数。 */
-export const vcsStagedCount = computed(() => {
-  const repo = vcsCommitRepo();
-  if (!repo) return 0;
-  const root = repo.repoRoot.toLowerCase();
-  return (vcsStatus()?.changes ?? []).filter(
-    (c) =>
-      c.repoKind.toLowerCase() === "git" &&
-      c.repoRoot.toLowerCase() === root &&
-      isGitStaged(c),
-  ).length;
-});
-
-/** 打开提交说明输入框（展示仓库名 + 已暂存文件数）。 */
-export function openCommitDialog() {
-  const repo = vcsCommitRepo();
-  if (!repo) return;
-  const n = vcsStagedCount();
-  if (n <= 0) return;
-  const repoName = repo.rootName || fileNameOf(repo.repoRoot);
-  askText(
-    "提交更改",
-    `${repoName}：已暂存 ${n} 个文件`,
-    "",
-    (message) => {
-      void commitVcs(repo, message);
-    },
-    "提交",
-    "提交说明（例如 feat: ...）",
-  );
+/** 提交弹窗里的一个仓库分组：该仓库的全部工作区变更与已勾选数量。 */
+export interface CommitRepoGroup {
+  key: string;
+  repoKind: string;
+  repoRoot: string;
+  title: string;
+  changes: VcsChange[];
+  selectedCount: number;
 }
 
-export async function commitVcs(repo: VcsRepoInfo, message: string) {
+/** 工作区页按仓库分组的提交清单（提交弹窗与计数共用；历史页为空）。 */
+export const vcsCommitGroups = computed<CommitRepoGroup[]>(() => {
+  const res = vcsStatus();
+  if (!res || vcsTab() !== "worktree") return [];
+  const sel = new Set(vcsCommitSelection());
+  const map = new Map<string, CommitRepoGroup>();
+  for (const c of res.changes) {
+    const kind = String(c.repoKind || "").toLowerCase();
+    const key = `${kind}:${String(c.repoRoot || "").toLowerCase()}`;
+    let g = map.get(key);
+    if (!g) {
+      const repo = res.repos.find(
+        (r) =>
+          String(r.kind || "").toLowerCase() === kind &&
+          String(r.repoRoot || "").toLowerCase() === String(c.repoRoot || "").toLowerCase(),
+      );
+      g = {
+        key,
+        repoKind: c.repoKind,
+        repoRoot: c.repoRoot,
+        title: repo?.rootName || fileNameOf(c.repoRoot),
+        changes: [],
+        selectedCount: 0,
+      };
+      map.set(key, g);
+    }
+    g.changes.push(c);
+  }
+  for (const g of map.values()) {
+    g.selectedCount = g.changes.filter((c) => sel.has(commitKey(c)) && isCommittable(c)).length;
+  }
+  return Array.from(map.values());
+});
+
+/** 当前勾选待提交的文件总数（跨仓库）。 */
+export const vcsCommitCount = computed(() =>
+  vcsCommitGroups().reduce((n, g) => n + g.selectedCount, 0),
+);
+
+/** 该变更是否被勾选用于提交。 */
+export function isVcsCommitSelected(change: VcsChange): boolean {
+  return vcsCommitSelection().includes(commitKey(change));
+}
+
+/** 勾选 / 取消勾选一个变更用于提交（不可提交的 svn 未纳入版本控制文件忽略）。 */
+export function setVcsCommitSelected(change: VcsChange, checked: boolean) {
+  if (!isCommittable(change)) return;
+  const key = commitKey(change);
+  const cur = vcsCommitSelection();
+  const has = cur.includes(key);
+  if (checked === has) return;
+  vcsCommitSelection.set(checked ? [...cur, key] : cur.filter((k) => k !== key));
+}
+
+export function toggleVcsCommitSelected(change: VcsChange) {
+  setVcsCommitSelected(change, !isVcsCommitSelected(change));
+}
+
+/** 全选所有可提交的工作区变更。 */
+export function selectAllVcsCommit() {
+  const keys = (vcsStatus()?.changes ?? []).filter(isCommittable).map(commitKey);
+  vcsCommitSelection.set(keys);
+}
+
+/** 清空提交勾选。 */
+export function clearVcsCommitSelection() {
+  vcsCommitSelection.set([]);
+}
+
+/** 在提交弹窗里切换某个仓库分组的全选 / 全不选。 */
+export function setVcsCommitRepoSelected(repo: CommitRepoGroup, checked: boolean) {
+  const keys = new Set(repo.changes.filter(isCommittable).map(commitKey));
+  const rest = vcsCommitSelection().filter((k) => !keys.has(k));
+  vcsCommitSelection.set(checked ? [...rest, ...keys] : rest);
+}
+
+/** 打开提交弹窗（先清空上一轮的说明草稿与错误）。 */
+export function openCommitDialog() {
+  if (vcsTab() !== "worktree") return;
+  if (vcsCommitCount() <= 0) {
+    toast("请先勾选要提交的文件", "error");
+    return;
+  }
+  commitSubject.set("");
+  commitBody.set("");
+  commitError.set("");
+  commitBusy.set(false);
+  commitOpen.set(true);
+}
+
+export function closeCommitDialog() {
+  if (commitBusy()) return;
+  commitOpen.set(false);
+  commitError.set("");
+}
+
+/** 确认提交：按仓库分组把勾选的文件和同一条提交说明提交（git / svn 通用）。 */
+export async function confirmCommit() {
+  if (commitBusy()) return;
+  const subject = commitSubject().trim();
+  const body = commitBody().trim();
+  if (!subject) {
+    commitError.set("请填写提交说明。");
+    return;
+  }
+  const sel = new Set(vcsCommitSelection());
+  const groups = vcsCommitGroups()
+    .map((g) => ({
+      ...g,
+      paths: g.changes
+        .filter((c) => sel.has(commitKey(c)) && isCommittable(c))
+        .flatMap((c) => {
+          // git 重命名：同时带上旧路径，确保删除旧文件也落在本次提交里。
+          const list = [c.path];
+          if (String(c.repoKind).toLowerCase() === "git" && c.oldPath) list.push(c.oldPath);
+          return list;
+        }),
+    }))
+    .filter((g) => g.paths.length > 0);
+  if (groups.length === 0) {
+    commitError.set("请至少勾选一个要提交的文件。");
+    return;
+  }
+  const message = body ? `${subject}\n\n${body}` : subject;
+  commitBusy.set(true);
+  commitError.set("");
   try {
-    const id = await Valise.vcsCommit("git", repo.repoRoot, message);
-    toast(`已提交 ${id}`);
+    const ids: string[] = [];
+    for (const g of groups) {
+      const id = await Valise.vcsCommit(g.repoKind, g.repoRoot, message, g.paths);
+      ids.push(groups.length > 1 ? `${g.title} ${id}` : id);
+    }
+    commitOpen.set(false);
+    commitSubject.set("");
+    commitBody.set("");
+    toast(`已提交 ${ids.join("、")}`);
     await refreshCurrentList();
   } catch (e) {
-    alert("提交失败", errText(e));
+    commitError.set(errText(e));
+  } finally {
+    commitBusy.set(false);
   }
 }
 

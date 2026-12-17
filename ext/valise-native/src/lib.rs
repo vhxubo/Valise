@@ -29,6 +29,7 @@ mod model;
 mod paths;
 mod picker;
 mod preview;
+mod replace;
 mod repos;
 mod search;
 mod shell;
@@ -226,6 +227,23 @@ impl Valise {
         .await
     }
 
+    /// 在当前搜索范围内按字面量把 `query` 替换为 `replacement`；`dry_run = true`
+    /// 只统计命中文件与次数、不写盘。过滤规则与文本搜索（rg）一致。
+    pub async fn replace_text(
+        query: String,
+        replacement: String,
+        group_ids: Vec<String>,
+        folder_ids: Vec<String>,
+        dry_run: bool,
+    ) -> Result<ReplaceResult, String> {
+        off(move || {
+            let cfg = config::load()?;
+            let roots = scoped_roots(&cfg, &group_ids, &folder_ids)?;
+            replace::replace_text(&cfg.settings, &roots, &query, &replacement, dry_run)
+        })
+        .await
+    }
+
     /// 读取单个文件的预览内容（单击搜索结果时调用）：文本截断后返回正文，小图转 data URL，
     /// 二进制 / 空文件 / 不存在返回对应状态与提示，不抛错。
     pub async fn preview_file(path: String) -> Result<FilePreview, String> {
@@ -329,13 +347,15 @@ impl Valise {
         off(move || vcs::discard(&repo_kind, &repo_root, &path, &old_path, &action)).await
     }
 
-    /// 提交已暂存更改（仅 git），返回新提交短 id。
+    /// 提交选定文件（`paths` 非空）或 git 暂存区（`paths` 为空），支持 git 与 svn；
+    /// 返回短提交 id（git）或 `r<修订号>`（svn）。
     pub async fn vcs_commit(
         repo_kind: String,
         repo_root: String,
         message: String,
+        paths: Vec<String>,
     ) -> Result<String, String> {
-        off(move || vcs::commit(&repo_kind, &repo_root, &message)).await
+        off(move || vcs::commit(&repo_kind, &repo_root, &message, &paths)).await
     }
 
     /// 按配置打开文件（winc / 系统默认程序），文件夹交给资源管理器。

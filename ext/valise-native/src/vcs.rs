@@ -1392,12 +1392,39 @@ pub fn discard(
     })
 }
 
-/// 提交已暂存的更改（仅 git）。返回新提交的短 id。
-pub fn commit(repo_kind: &str, repo_root: &str, message: &str) -> Result<String, String> {
-    let kind = effective_kind(repo_kind, repo_root);
-    if kind == "svn" {
-        return Err("暂不支持 svn 提交。".into());
+/// 取文本里最后一段连续数字（用于从 `svn commit` 输出里取修订号）。
+fn last_number(text: &str) -> Option<String> {
+    let bytes = text.as_bytes();
+    let mut best: Option<String> = None;
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i].is_ascii_digit() {
+            let start = i;
+            while i < bytes.len() && bytes[i].is_ascii_digit() {
+                i += 1;
+            }
+            best = Some(text[start..i].to_string());
+        } else {
+            i += 1;
+        }
     }
+    best
+}
+
+/// 提交选定文件（`paths` 非空）或 git 暂存区（`paths` 为空）。
+///
+/// * git：先把选定路径（含未跟踪 / 删除）`add -A` 暂存，再 `commit -m msg -- <paths>` 只提交
+///   这些路径；未选中的已暂存改动留在暂存区。`paths` 为空时按暂存区整体提交。
+/// * svn：没有暂存区，直接把选定路径作为提交目标（未纳入版本控制的 `?` 文件会由 svn 报错）。
+///
+/// 返回短提交 id（git）或 `r<修订号>`（svn）。
+pub fn commit(
+    repo_kind: &str,
+    repo_root: &str,
+    message: &str,
+    paths: &[String],
+) -> Result<String, String> {
+    let kind = effective_kind(repo_kind, repo_root);
     let msg = message.trim();
     if msg.is_empty() {
         return Err("提交说明不能为空。".into());
@@ -1405,15 +1432,70 @@ pub fn commit(repo_kind: &str, repo_root: &str, message: &str) -> Result<String,
     if !Path::new(repo_root).is_dir() {
         return Err(format!("版本库目录不存在：{repo_root}"));
     }
-    let check_args = git_args(repo_root, &[s("diff"), s("--cached"), s("--quiet"), s("--")]);
-    let check = run_cmd(None, "git", &check_args)?;
-    if check.status.success() {
-        return Err("没有已暂存的更改，请先暂存要提交的文件。".into());
+    // 校验并去重选定路径：相对 repo_root 的路径（正斜杠）用于 git，原始绝对路径用于 svn。
+    let mut rels: Vec<String> = Vec::new();
+    let mut abs_paths: Vec<String> = Vec::new();
+    for raw in paths {
+        let p = raw.trim();
+        if p.is_empty() {
+            continue;
+        }
+        let rel = ensure_repo_rel(repo_root, p)?;
+        if rels.iter().any(|x| x.eq_ignore_ascii_case(&rel)) {
+            continue;
+        }
+        rels.push(rel);
+        abs_paths.push(p.to_string());
     }
-    if check.status.code() != Some(1) {
-        return Err(format!("检查暂存区失败：{}", failure_detail(&check)));
+    if kind == "svn" {
+        if abs_paths.is_empty() {
+            return Err("请先选择要提交的文件。".into());
+        }
+        let mut rest = vec![
+            s("commit"),
+            s("-m"),
+            msg.to_string(),
+            s("--encoding"),
+            s("UTF-8"),
+            s("--"),
+        ];
+        rest.extend(abs_paths);
+        let args = svn_args(&rest);
+        let out = run_cmd(Some(repo_root), "svn", &args)?;
+        if !out.status.success() {
+            return Err(format!("svn commit 失败：{}", failure_detail(&out)));
+        }
+        let stdout = decode_console_bytes(&out.stdout);
+        return Ok(match last_number(&stdout) {
+            Some(n) => format!("r{n}"),
+            None => "HEAD".into(),
+        });
     }
-    let args = git_args(repo_root, &[s("commit"), s("-m"), msg.to_string()]);
+    if !rels.is_empty() {
+        // 选中的未跟踪文件 / 删除也要能直接提交：先按路径暂存，不影响未选中的文件。
+        let mut add_rest = vec![s("add"), s("-A"), s("--")];
+        add_rest.extend(rels.iter().cloned());
+        let add_args = git_args(repo_root, &add_rest);
+        let out = run_cmd(None, "git", &add_args)?;
+        if !out.status.success() {
+            return Err(format!("git add 失败：{}", failure_detail(&out)));
+        }
+    } else {
+        let check_args = git_args(repo_root, &[s("diff"), s("--cached"), s("--quiet"), s("--")]);
+        let check = run_cmd(None, "git", &check_args)?;
+        if check.status.success() {
+            return Err("没有可提交的更改，请先勾选要提交的文件或暂存更改。".into());
+        }
+        if check.status.code() != Some(1) {
+            return Err(format!("检查暂存区失败：{}", failure_detail(&check)));
+        }
+    }
+    let mut rest = vec![s("commit"), s("-m"), msg.to_string()];
+    if !rels.is_empty() {
+        rest.push(s("--"));
+        rest.extend(rels);
+    }
+    let args = git_args(repo_root, &rest);
     let out = run_cmd(None, "git", &args)?;
     if !out.status.success() {
         return Err(failure_detail(&out));
@@ -1945,15 +2027,15 @@ mod tests {
         assert!(discard("git", &root, &c, "", "revert").is_err());
 
         // 提交前暂存区里还有 e.txt（之前的 sandbox add）
-        let staged_check = commit("git", &root, "ops commit").unwrap();
+        let staged_check = commit("git", &root, "ops commit", &[]).unwrap();
         assert!(!staged_check.is_empty());
         let hist = history(&roots, 10);
         assert_eq!(hist.commits[0].message, "ops commit");
 
         // 没有已暂存内容时提交失败
-        let err = commit("git", &root, "nothing").unwrap_err();
-        assert!(err.contains("已暂存"), "{err}");
-        assert!(commit("svn", &root, "x").is_err());
+        let err = commit("git", &root, "nothing", &[]).unwrap_err();
+        assert!(err.contains("可提交"), "{err}");
+        assert!(commit("svn", &root, "x", &[]).is_err());
 
         done();
     }
@@ -2115,6 +2197,139 @@ mod tests {
             "{:?}",
             st3.changes.iter().map(|c| (&c.relative_path, &c.status)).collect::<Vec<_>>()
         );
+
+        let _ = fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn git_commit_selected_files_only() {
+        let Some((dir, done)) = git_sandbox("commit-sel") else {
+            eprintln!("跳过：本机没有可用的 git");
+            return;
+        };
+        let root = dir.to_string_lossy().to_string();
+        let roots = vec![root_of(&root)];
+        let a = dir.join("a.txt").to_string_lossy().to_string();
+        let c = dir.join("c.txt").to_string_lossy().to_string();
+
+        // 空提交说明 / 越界路径被拒绝
+        assert!(commit("git", &root, "  ", &[a.clone()]).is_err());
+        let outside = std::env::temp_dir().join("valise-outside-commit.txt");
+        assert!(commit("git", &root, "x", &[outside.to_string_lossy().to_string()]).is_err());
+
+        // 只勾选 a.txt（已跟踪修改）与 c.txt（未跟踪）：两者自动暂存并提交，e.txt 的暂存改动保留。
+        let id = commit("git", &root, "selected only\n\nbody line", &[a.clone(), c.clone()]).unwrap();
+        assert!(!id.is_empty());
+        let hist = history(&roots, 10);
+        assert_eq!(hist.commits[0].message, "selected only");
+        let mut names: Vec<String> = hist.commits[0]
+            .files
+            .iter()
+            .map(|f| f.relative_path.clone())
+            .collect();
+        names.sort();
+        assert_eq!(names, vec!["a.txt".to_string(), "c.txt".to_string()]);
+
+        let st = worktree_status(&roots);
+        let rem: Vec<(&str, &str)> = st
+            .changes
+            .iter()
+            .map(|x| (x.relative_path.as_str(), x.status.as_str()))
+            .collect();
+        assert_eq!(rem, vec![("e.txt", "A")]);
+
+        // 未勾选任何文件时按暂存区提交：e.txt 仍在暂存区，会被提交
+        let staged_id = commit("git", &root, "staged only", &[]).unwrap();
+        assert!(!staged_id.is_empty());
+        let hist2 = history(&roots, 10);
+        assert_eq!(hist2.commits[0].message, "staged only");
+        assert_eq!(hist2.commits[0].files.len(), 1);
+        assert_eq!(hist2.commits[0].files[0].relative_path, "e.txt");
+        // 暂存区已空时提交失败
+        let err = commit("git", &root, "after", &[]).unwrap_err();
+        assert!(err.contains("可提交"), "{err}");
+
+        done();
+    }
+
+    #[test]
+    fn svn_commit_selected_files_only() {
+        let base = std::env::temp_dir().join(format!(
+            "valise-vcs-svn-commit-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_millis())
+                .unwrap_or(0)
+        ));
+        let repo = base.join("repo");
+        let wc = base.join("wc");
+        if fs::create_dir_all(&base).is_err() || !run_tool(&base, "svnadmin", &["create", "repo"]) {
+            eprintln!("跳过：本机没有可用的 svnadmin");
+            let _ = fs::remove_dir_all(&base);
+            return;
+        }
+        let url = format!("file:///{}", repo.to_string_lossy().replace('\\', "/"));
+        let trunk = format!("{url}/trunk");
+        if !run_tool(&base, "svn", &["--non-interactive", "mkdir", "-m", "mk trunk", &trunk])
+            || !run_tool(&base, "svn", &["--non-interactive", "co", &trunk, "wc"])
+        {
+            eprintln!("跳过：svn 无法创建 / 检出本地仓库");
+            let _ = fs::remove_dir_all(&base);
+            return;
+        }
+        fs::write(wc.join("a.txt"), "a1\n").unwrap();
+        fs::write(wc.join("b.txt"), "b1\n").unwrap();
+        assert!(run_tool(&wc, "svn", &["--non-interactive", "add", "a.txt", "b.txt"]));
+        assert!(run_tool(&wc, "svn", &["--non-interactive", "commit", "-m", "first commit"]));
+
+        // 工作区：修改 a.txt / b.txt，新增已 add 的 c.txt，未纳入版本控制的 u.txt
+        fs::write(wc.join("a.txt"), "a1\na2\n").unwrap();
+        fs::write(wc.join("b.txt"), "b1\nb2\n").unwrap();
+        fs::write(wc.join("c.txt"), "c1\n").unwrap();
+        assert!(run_tool(&wc, "svn", &["--non-interactive", "add", "c.txt"]));
+        fs::write(wc.join("u.txt"), "u1\n").unwrap();
+
+        let root = wc.to_string_lossy().to_string();
+        let roots = vec![root_of(&root)];
+        let a = wc.join("a.txt").to_string_lossy().to_string();
+        let b = wc.join("b.txt").to_string_lossy().to_string();
+        let u = wc.join("u.txt").to_string_lossy().to_string();
+
+        // svn 提交必须指定文件；没有暂存区概念
+        assert!(commit("svn", &root, "x", &[]).is_err());
+        // 未纳入版本控制的文件不能直接提交
+        assert!(commit("svn", &root, "u", &[u.clone()]).is_err());
+
+        // 只提交 a.txt：返回 r<修订号>，b.txt / c.txt 仍留在工作区未提交
+        let id = commit("svn", &root, "only a\n\ndetail", &[a.clone()]).unwrap();
+        assert!(id.starts_with('r') && id[1..].chars().all(|c| c.is_ascii_digit()), "{id}");
+        let st = worktree_status(&roots);
+        let rem: Vec<(&str, &str)> = st
+            .changes
+            .iter()
+            .map(|x| (x.relative_path.as_str(), x.status.as_str()))
+            .collect();
+        assert!(!rem.iter().any(|(p, _)| *p == "a.txt"), "{rem:?}");
+        assert!(rem.contains(&("b.txt", "M")), "{rem:?}");
+        assert!(rem.contains(&("c.txt", "A")), "{rem:?}");
+
+        let hist = history(&roots, 10);
+        assert!(hist.commits[0].message.starts_with("only a"), "{:?}", hist.commits[0].message);
+        assert!(hist.commits[0].message.contains("detail"), "{:?}", hist.commits[0].message);
+        let names: Vec<&str> = hist.commits[0]
+            .files
+            .iter()
+            .map(|f| f.relative_path.as_str())
+            .collect();
+        assert_eq!(names, vec!["a.txt"]);
+
+        // 再把剩余两个文件一起提交
+        let c = wc.join("c.txt").to_string_lossy().to_string();
+        let id2 = commit("svn", &root, "rest", &[b.clone(), c.clone()]).unwrap();
+        assert!(id2.starts_with('r'), "{id2}");
+        let st2 = worktree_status(&roots);
+        assert!(!st2.changes.iter().any(|x| x.relative_path == "b.txt" || x.relative_path == "c.txt"));
 
         let _ = fs::remove_dir_all(&base);
     }

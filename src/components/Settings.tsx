@@ -117,7 +117,6 @@ export function SettingsPanel() {
   const maxSize = signal(String(s.maxFileSizeMb));
   const maxResults = signal(String(s.maxResults));
   const maxMatches = signal(String(s.maxMatchesPerFile));
-  const textExts = signal(s.textExtensions.join(", "));
   const adminExts = signal(s.adminExtensions.join(", "));
   const respectIgnore = signal(s.respectIgnore);
   const followLinks = signal(s.followSymlinks);
@@ -142,7 +141,6 @@ export function SettingsPanel() {
       wincFresh: wincFresh(),
       excludeDirs: lines(excludes()),
       maxFileSizeMb: intOr(maxSize(), 2, 1, 512),
-      textExtensions: lines(textExts()).map((x) => x.toLowerCase()),
       adminExtensions: lines(adminExts()).map((x) => x.toLowerCase()),
       maxResults: intOr(maxResults(), 500, 20, 5000),
       maxMatchesPerFile: intOr(maxMatches(), 5, 1, 50),
@@ -322,10 +320,6 @@ export function SettingsPanel() {
                   </Field>
                 </View>
               </View>
-
-              <Field label="文本搜索的文件后缀白名单" hint="逗号或换行分隔；空表示不限（仍受大小上限约束）">
-                <Input class={AREA} multiline value={textExts()} onChange={(e) => textExts.set(e.value)} />
-              </Field>
 
               <SwitchRow
                 label="遵守 .gitignore 等忽略文件"

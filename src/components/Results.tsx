@@ -1,11 +1,12 @@
 /** 主区域：搜索栏 + 结果元信息 + 按「文件夹 / 后缀 / 文件」分组的结果列表。 */
 
 import { Scroll, Text, View } from "nsh";
-import { ContextMenu, MenuItem, ResizablePanel, ResizablePanelGroup } from "nsh/base";
+import { ContextMenu, Input, MenuItem, ResizablePanel, ResizablePanelGroup } from "nsh/base";
 
 import type { Row, SearchTreeRow } from "../results";
 import {
   askRename,
+  askReplaceAll,
   askTrashPath,
   browseDirPath,
   cancelSearch,
@@ -40,6 +41,9 @@ import {
   previewTarget,
   previewWidth,
   query,
+  replaceOpen,
+  replaceText,
+  replacing,
   returnToBrowse,
   reveal,
   rows,
@@ -59,6 +63,7 @@ import {
   switchGroupMode,
   switchViewMode,
   switchVcsTab,
+  toggleReplaceBar,
   toggleTreeCollapsed,
   toolReady,
   tools,
@@ -717,6 +722,23 @@ export function SearchPane() {
           </Text>
         ) : null}
         <View class="flex-1" />
+        {mode() === "text" ? (
+          <IconButton
+            testID="replace-toggle"
+            glyph={GLYPH.replace}
+            label="替换"
+            tooltip={replaceOpen() ? "收起替换栏" : "替换当前搜索范围内的文本"}
+            size={12}
+            tone={replaceOpen() ? "primary" : "default"}
+            class={cls(
+              "size-(--z-20) rounded-(--z-4) border active:opacity-80",
+              replaceOpen()
+                ? "border-primary/40 bg-primary/10"
+                : "border-border bg-background hover:bg-accent active:bg-accent/70",
+            )}
+            onPress={() => toggleReplaceBar()}
+          />
+        ) : null}
         {selectedFileCount() > 1 ? (
           <View class="flex-row items-center gap-(--z-4)">
             <IconButton
@@ -750,6 +772,54 @@ export function SearchPane() {
           {shortPath(lastCommand(), 60)}
         </Text>
       </View>
+      ) : null}
+
+      {/* 文本模式替换栏：按当前搜索范围做字面量替换（先预检统计，再确认写盘） */}
+      {mode() === "text" && searchActive() && replaceOpen() ? (
+        <View
+          testID="replace-bar"
+          class="flex-row items-center gap-(--z-6) border-b border-border bg-card/60 px-(--z-8) py-(--z-4)"
+        >
+          <Text class="shrink-0 text-(length:--z-11) font-medium text-foreground">替换为</Text>
+          <Input
+            testID="replace-input"
+            class="h-(--z-24) flex-1 rounded-(--z-4) border border-input bg-background px-(--z-8) text-(length:--z-11) text-foreground"
+            style={{ minWidth: 0 }}
+            value={replaceText()}
+            placeholder="替换为（留空表示删除）"
+            onSubmit={() => {
+              if (!replacing()) void askReplaceAll();
+            }}
+            onChange={(e) => replaceText.set(e.value)}
+          />
+          <View
+            testID="replace-all"
+            role="button"
+            accessibilityLabel={replacing() ? "替换中…" : "全部替换"}
+            tooltip={tip("在当前搜索范围内替换所有匹配文件")}
+            class={cls(
+              "h-(--z-24) shrink-0 flex-row items-center rounded-(--z-4) px-(--z-8)",
+              replacing() || !query().trim()
+                ? "bg-muted"
+                : "bg-primary hover:bg-primary/90 active:bg-primary/80",
+            )}
+            onPress={() => {
+              if (!replacing()) void askReplaceAll();
+            }}
+          >
+            <Text
+              class={cls(
+                "text-(length:--z-11) font-medium",
+                replacing() || !query().trim() ? "text-muted-foreground" : "text-primary-foreground",
+              )}
+            >
+              {replacing() ? "替换中…" : "全部替换"}
+            </Text>
+          </View>
+          <Text class="shrink-0 max-w-(--z-200) text-(length:--z-10) text-muted-foreground truncate">
+            范围：{scopeLabel()}
+          </Text>
+        </View>
       ) : null}
 
       {/* 左栏（浏览态目录 / 搜索态结果） + 右栏单栏预览：拖动分隔条调整预览宽度 */}

@@ -5,10 +5,12 @@ import {
   buildChangeSections,
   buildChangeTree,
   classifyDiffLine,
+  commitKey,
   diffStats,
   filterChanges,
   filterCommits,
   formatTimestamp,
+  isCommittable,
   isGitStaged,
   isGitUnstaged,
   parseDiffLines,
@@ -194,6 +196,22 @@ test("git 暂存 / 未暂存判定与行操作入口", () => {
   expect(un[1].label).toBe("删除文件…");
   expect(un[1].destructive).toBe(true);
   expect(un[1].confirmBody).toContain("a.ts");
+});
+
+test("提交可选项判定：git 全部可提交，svn 未纳入版本控制的文件不可提交", () => {
+  const gitMod = change({ repoKind: "git", status: "M" });
+  const gitUntracked = change({ repoKind: "git", status: "?", indexStatus: "?", worktreeStatus: "?" });
+  const svnMod = change({ repoKind: "svn", status: "M", indexStatus: "", worktreeStatus: "" });
+  const svnUntracked = change({ repoKind: "svn", status: "?", indexStatus: "", worktreeStatus: "" });
+  const history = change({ repoKind: "git", commitId: "abc", path: "C:////repo////a.ts" });
+
+  expect(isCommittable(gitMod)).toBe(true);
+  expect(isCommittable(gitUntracked)).toBe(true);
+  expect(isCommittable(svnMod)).toBe(true);
+  expect(isCommittable(svnUntracked)).toBe(false);
+  expect(isCommittable(history)).toBe(false);
+  // 提交勾选 key 用绝对路径小写，便于跨仓库多选去重
+  expect(commitKey(change({ path: "C:////Repo////A.ts" }))).toBe("c:////repo////a.ts");
 });
 
 test("svn 行操作入口：无暂存区，按状态区分添加 / 还原 / 删除", () => {

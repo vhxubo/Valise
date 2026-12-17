@@ -108,8 +108,6 @@ pub struct Settings {
     pub exclude_dirs: Vec<String>,
     /// `rg --max-filesize` 的上限，单位 MB。
     pub max_file_size_mb: u32,
-    /// 文本搜索的文件后缀白名单（不带点）。
-    pub text_extensions: Vec<String>,
     /// 允许「管理员打开」的后缀白名单（不带点）。
     pub admin_extensions: Vec<String>,
     /// 单次搜索的结果上限。
@@ -157,13 +155,6 @@ impl Default for Settings {
                 "__pycache__".into(),
             ],
             max_file_size_mb: 2,
-            text_extensions: strings(&[
-                "txt", "md", "markdown", "log", "json", "jsonc", "yaml", "yml", "toml", "ini",
-                "cfg", "conf", "xml", "csv", "tsv", "rs", "ts", "tsx", "js", "jsx", "mjs", "cjs",
-                "py", "go", "java", "kt", "c", "h", "cc", "cpp", "hpp", "cs", "php", "rb", "sh",
-                "bash", "ps1", "psm1", "bat", "cmd", "sql", "html", "htm", "css", "scss", "vue",
-                "svelte", "gradle", "properties", "dockerfile", "gitignore", "env",
-            ]),
             admin_extensions: strings(&["exe", "ps1", "bat", "cmd", "msi"]),
             max_results: 500,
             max_matches_per_file: 5,
@@ -458,6 +449,34 @@ pub struct TextSearchResult {
     pub query: String,
     /// 因超过大小上限被跳过的文件数。
     pub skipped_large: u32,
+}
+
+/// 单个文件的文本替换统计。
+#[derive(Debug, Clone, JsObject)]
+pub struct ReplaceFileHit {
+    /// 文件绝对路径。
+    pub path: String,
+    /// 文件名。
+    pub name: String,
+    /// 该文件中的命中次数。
+    pub count: u32,
+}
+
+/// 文本替换结果；`dry_run` 为 true 时只统计不写盘。
+#[derive(Debug, Clone, JsObject)]
+pub struct ReplaceResult {
+    /// 是否为预检（未修改任何文件）。
+    pub dry_run: bool,
+    /// 实际被修改的文件数（预检时恒为 0）。
+    pub files_changed: u32,
+    /// 替换的总处数（预检时为预计替换数）。
+    pub replacements: u32,
+    /// 命中文件与各自次数（按路径排序）。
+    pub files: Vec<ReplaceFileHit>,
+    /// 运行期的非致命告警（跳过非 UTF-8 / 读写失败等）。
+    pub warnings: Vec<String>,
+    /// 耗时（毫秒）。
+    pub elapsed_ms: u64,
 }
 
 /// 一次「打开 / 执行」的结果。

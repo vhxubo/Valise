@@ -185,15 +185,31 @@ test("变更模式：svn 工作区状态与 diff", async () => {
   await app.press("id:vcs-row-readme.txt");
   await app.waitUntil(() => app.texts().join("\n").includes("+svn change"), { timeout: 15000 });
 
-  // svn 无暂存区 / 无提交入口：右键只有还原与从版本库删除。
+  // svn 无暂存区：右键只有还原与从版本库删除，但支持提交（未纳入版本控制的 extra.txt 不可勾选）。
   await app.rightClick("id:vcs-row-readme.txt");
   await app.waitUntil(() => app.texts().includes("还原更改…"), { timeout: 8000 });
   const menuTexts = app.texts();
   expect(menuTexts).toContain("从版本库删除…");
+  expect(menuTexts).toContain("提交更改…");
   expect(menuTexts).not.toContain("暂存");
   expect(menuTexts).not.toContain("取消暂存");
-  expect(app.shows("id:vcs-commit")).toBe(false);
   await app.keyboard.press("escape");
+
+  // 提交入口对 svn 可用：只默认勾选已纳入版本控制的 readme.txt。
+  await app.waitUntil(() => app.accessibility("id:vcs-commit")?.label === "提交(1)", { timeout: 8000 });
+  expect(app.accessibility("id:vcs-check-extra.txt")?.disabled).toBe(true);
+  expect(app.accessibility("id:vcs-check-extra.txt")?.checked).toBe("false");
+  await app.press("id:vcs-commit");
+  await app.waitUntil(() => app.shows("id:commit-dialog"), { timeout: 8000 });
+  await app.waitUntil(() => app.texts().join("\n").includes("svn-demo"), { timeout: 8000 });
+  expect(app.texts().join("\n")).toContain("已选 1/1");
+  // 空说明点提交：行内报错且不实际提交（保护夹具仓库）。
+  await app.press("id:commit-confirm");
+  await app.waitUntil(() => app.shows("id:commit-error"), { timeout: 8000 });
+  expect(app.texts().join("\n")).toContain("请填写提交说明");
+  expect(app.shows("id:commit-dialog")).toBe(true);
+  await app.press("id:commit-cancel");
+  await app.waitUntil(() => !app.shows("id:commit-dialog"), { timeout: 8000 });
 });
 
 test("变更模式：右键工作区入口、暂存 / 取消暂存刷新与丢弃确认", async () => {
@@ -201,15 +217,17 @@ test("变更模式：右键工作区入口、暂存 / 取消暂存刷新与丢�
   await bindAndScope(app, GIT_FIXTURE, "git-demo");
   await app.press("变更");
   await app.waitUntil(() => app.texts().join("\n").includes("3 个文件有修改"), { timeout: 20000 });
-  await app.waitUntil(() => app.accessibility("id:vcs-commit")?.label === "提交(1)", { timeout: 8000 });
+  // 默认勾选全部可提交文件：app.txt / staged.txt / notes.txt 共 3 个。
+  await app.waitUntil(() => app.accessibility("id:vcs-commit")?.label === "提交(3)", { timeout: 8000 });
   await app.waitUntil(() => app.texts().join("\n").includes("+line3"), { timeout: 15000 });
 
-  // 右键未暂存修改：出现暂存 / 丢弃更改…
+  // 右键未暂存修改：出现暂存 / 丢弃更改… / 提交更改…
   await app.rightClick("id:vcs-row-app.txt");
   await app.waitUntil(() => app.texts().includes("丢弃更改…"), { timeout: 8000 });
   let texts = app.texts();
   expect(texts).toContain("暂存");
   expect(texts).toContain("丢弃更改…");
+  expect(texts).toContain("提交更改…");
   // 已跟踪的修改文件同样支持删除到回收站（撤销由系统回收站保证）。
   expect(texts).toContain("删除到回收站…");
   // 点丢弃：弹出确认框，文案含文件名；取消后不执行、diff 保持。
@@ -227,23 +245,38 @@ test("变更模式：右键工作区入口、暂存 / 取消暂存刷新与丢�
   );
   expect(app.texts().join("\n")).toContain("+line3");
 
-  // 用 diff 头部「暂存」：提交计数 1 → 2，并出现「取消暂存」。
+  // 用 diff 头部「暂存」：出现「取消暂存」；取消暂存恢复原状态，工作区仍有 +line3。
   await app.press("id:vcs-stage");
-  await app.waitUntil(() => app.accessibility("id:vcs-commit")?.label === "提交(2)", { timeout: 10000 });
   await app.waitUntil(() => app.shows("id:vcs-unstage"), { timeout: 8000 });
-  // 取消暂存：恢复原状态（提交计数回到 1，工作区仍有 +line3）。
   await app.press("id:vcs-unstage");
-  await app.waitUntil(() => app.accessibility("id:vcs-commit")?.label === "提交(1)", { timeout: 10000 });
   await app.waitUntil(() => app.shows("id:vcs-stage"), { timeout: 8000 });
   await app.waitUntil(() => app.texts().join("\n").includes("+line3"), { timeout: 15000 });
 
-  // 提交入口：提交(1) 可打开提交说明弹窗（不实际提交，Esc 关闭）。
+  // 多选控制：取消勾选 notes.txt → 提交(2)；清空 → 提交(0)；全选 → 提交(3)。
+  await app.press("id:vcs-check-notes.txt");
+  await app.waitUntil(() => app.accessibility("id:vcs-commit")?.label === "提交(2)", { timeout: 8000 });
+  await app.press("id:vcs-commit-none");
+  await app.waitUntil(() => app.accessibility("id:vcs-commit")?.label === "提交(0)", { timeout: 8000 });
+  await app.press("id:vcs-commit-all");
+  await app.waitUntil(() => app.accessibility("id:vcs-commit")?.label === "提交(3)", { timeout: 8000 });
+
+  // 提交入口：打开提交弹窗（勾选清单 + 提交说明），不实际提交。
   await app.press("id:vcs-commit");
-  await app.waitUntil(() => app.shows("id:prompt-input"), { timeout: 8000 });
+  await app.waitUntil(() => app.shows("id:commit-subject"), { timeout: 8000 });
   expect(app.texts()).toContain("提交更改");
-  expect(app.texts().join("\n")).toContain("已暂存 1 个文件");
-  await app.press("取消");
-  await app.waitUntil(() => !app.shows("id:prompt-input"), { timeout: 8000 });
+  const dialogTexts = app.texts().join("\n");
+  expect(dialogTexts).toContain("git-demo");
+  expect(dialogTexts).toContain("已选 3/3");
+  expect(dialogTexts).toContain("已勾选 3 个文件");
+  // 弹窗内也可多选：取消 app.txt → 已选 2/3。
+  await app.press("id:commit-file-app.txt");
+  await app.waitUntil(() => app.texts().join("\n").includes("已选 2/3"), { timeout: 8000 });
+  // 空说明直接提交 → 行内错误，不调用后端。
+  await app.press("id:commit-confirm");
+  await app.waitUntil(() => app.shows("id:commit-error"), { timeout: 8000 });
+  expect(app.texts().join("\n")).toContain("请填写提交说明");
+  await app.press("id:commit-cancel");
+  await app.waitUntil(() => !app.shows("id:commit-dialog"), { timeout: 8000 });
 });
 
 test("变更模式：diff 预览宽度可拖动调整、限幅并写入布局偏好", async () => {

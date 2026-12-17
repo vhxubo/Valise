@@ -73,3 +73,35 @@ test("选中文件夹后只搜索选中的文件夹", async () => {
   await app.press("id:search-button");
   await app.waitUntil(() => app.texts().join("\n").includes("Cargo.toml"), { timeout: 20000 });
 });
+
+test("文本模式替换栏：预检统计后确认，取消不写盘", async () => {
+  const app = await boot();
+  await ensureExtBound(app);
+  await app.press("id:folder-valise-native");
+  await app.waitUntil(
+    () => app.texts().join("\n").includes("选中文件夹：valise-native"),
+    { timeout: 8000 },
+  );
+
+  await app.press("文本");
+  await app.type("id:search-input", "valise-native");
+  await app.press("id:search-button");
+  await app.waitUntil(() => app.shows("id:replace-toggle"), { timeout: 25000 });
+  expect(app.shows("id:replace-bar")).toBe(false);
+
+  await app.press("id:replace-toggle");
+  await app.waitUntil(() => app.shows("id:replace-bar"), { timeout: 8000 });
+  await app.type("id:replace-input", "VALISE");
+  await app.press("id:replace-all");
+  await app.waitUntil(() => app.texts().join("\n").includes("替换为「VALISE」"), { timeout: 15000 });
+  const texts = app.texts().join("\n");
+  expect(texts).toContain("替换全部");
+  expect(texts).toContain("替换为「VALISE」");
+  expect(texts).toContain("共 ");
+  expect(texts).toContain("处");
+
+  // 取消 = 不执行写盘，替换栏仍在。
+  await app.press("id:dialog-cancel");
+  await app.waitUntil(() => !app.texts().join("\n").includes("替换为「VALISE」"), { timeout: 8000 });
+  expect(app.shows("id:replace-bar")).toBe(true);
+});

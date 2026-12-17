@@ -221,6 +221,19 @@ export interface VcsRowMenuItem {
   svnVerb?: "revert" | "delete";
 }
 
+/** 工作区变更是否可以纳入提交：git 全部可提交（提交时自动暂存）；svn 未纳入版本控制的 `?` 需先 add。 */
+export function isCommittable(c: VcsChange): boolean {
+  if (c.commitId) return false;
+  const kind = String(c.repoKind || "").toLowerCase();
+  if (kind === "svn") return c.status !== "?";
+  return true;
+}
+
+/** 提交勾选的稳定 key（工作区按绝对路径小写）。 */
+export function commitKey(c: VcsChange): string {
+  return String(c.path || "").toLowerCase();
+}
+
 /** git 暂存区是否有该文件的改动（X 非空、非非法值）。 */
 export function isGitStaged(c: VcsChange): boolean {
   const x = c.indexStatus ?? "";

@@ -44,6 +44,7 @@ export const GLYPH = {
   unstage: "−",
   discard: "✕",
   cancel: "✕",
+  replace: "⇄",
 } as const;
 
 const TONE = {

@@ -1,18 +1,20 @@
 /** 变更模式：左侧工作区修改 / 历史提交文件列表，右侧 diff 预览与打开入口。 */
 
 import { Scroll, Text, View } from "nsh";
-import { ContextMenu, MenuItem, ResizablePanel, ResizablePanelGroup } from "nsh/base";
+import { Checkbox, ContextMenu, MenuItem, ResizablePanel, ResizablePanelGroup } from "nsh/base";
 import type { VcsChange } from "valise-native";
 
 import {
   activeGroups,
   askTrashPath,
   cancelVcs,
+  clearVcsCommitSelection,
   clearVcsStatusFilter,
   config,
   copyPath,
   copyText,
   handleVcsAction,
+  isVcsCommitSelected,
   isVcsSelected,
   isVcsStatusActive,
   openCommitDialog,
@@ -23,15 +25,17 @@ import {
   query,
   reveal,
   selectAllFolders,
+  selectAllVcsCommit,
   selectFolder,
   selectVcsChange,
+  setVcsCommitSelected,
   setVcsDiffWidth,
   toggleTreeCollapsed,
   toggleVcsCommit,
   toggleVcsStatus,
   vcsActionBusy,
   vcsChangeSections,
-  vcsCommitRepo,
+  vcsCommitCount,
   vcsExcludedStatuses,
   vcsCollapsedCommits,
   VCS_DIFF_MAX_WIDTH,
@@ -47,7 +51,6 @@ import {
   vcsLoading,
   vcsScopeReady,
   vcsSelected,
-  vcsStagedCount,
   vcsStatus,
   vcsSummary,
   zoom,
@@ -70,7 +73,13 @@ import {
 } from "./Menus";
 import { TreeGuides } from "./Tree";
 import { ZoomControl } from "./ZoomControl";
-import { vcsRowMenu, type ChangeTreeRow, type DiffLineKind, type VcsRowMenuItem } from "../vcs";
+import {
+  isCommittable,
+  vcsRowMenu,
+  type ChangeTreeRow,
+  type DiffLineKind,
+  type VcsRowMenuItem,
+} from "../vcs";
 import { formatTimestamp } from "../vcs";
 import { tip } from "../tip";
 
@@ -144,10 +153,7 @@ function ChangeRow(props: { change: () => VcsChange; guides?: number }) {
   const rowKey = () => `${c().commitId}:${c().path}`;
   const rowActions = (): VcsRowMenuItem[] =>
     vcsTab() === "worktree" ? vcsRowMenu(c(), c().repoKind) : [];
-  const canCommitStaged = () =>
-    vcsTab() === "worktree" &&
-    c().repoKind.toLowerCase() === "git" &&
-    rowActions().some((i) => i.action === "unstage");
+  const canCommit = () => vcsTab() === "worktree" && isCommittable(c());
   // 工作区里仍存在于磁盘的文件 / 文件夹：支持直接移到回收站（未跟踪项的「删除文件…」已在版本控制区）。
   const canTrash = () =>
     !c().commitId &&
@@ -184,6 +190,26 @@ function ChangeRow(props: { change: () => VcsChange; guides?: number }) {
               selectVcsChange(c());
             }}
           >
+            {vcsTab() === "worktree" ? (
+              <Checkbox
+                testID={`vcs-check-${c().name}`}
+                checked={isVcsCommitSelected(c())}
+                disabled={!isCommittable(c())}
+                accessibilityLabel={
+                  isCommittable(c())
+                    ? `${isVcsCommitSelected(c()) ? "取消勾选" : "勾选"} ${c().name} 用于提交`
+                    : `${c().name} 未纳入版本控制，请先添加到版本库`
+                }
+                indicatorClass="size-3.5 shrink-0 items-center justify-center rounded-[3px] border border-input bg-card checked:border-primary checked:bg-primary disabled:opacity-40"
+                indicator={
+                  isVcsCommitSelected(c()) ? (
+                    <Text class="text-(length:--z-9) font-bold text-primary-foreground">✓</Text>
+                  ) : null
+                }
+                class="size-(--z-14) shrink-0"
+                onChange={(e) => setVcsCommitSelected(c(), e.checked)}
+              />
+            ) : null}
             <StatusBadge status={c().status} />
             <FileIcon name={() => c().name} size={16} />
             <View class="flex-1 gap-0" style={{ minWidth: 0 }}>
@@ -218,9 +244,17 @@ function ChangeRow(props: { change: () => VcsChange; guides?: number }) {
           </MenuItem>
         )}
       </Each>
-      {canCommitStaged() ? (
-        <MenuItem class={ITEM} onSelect={() => later.set(() => openCommitDialog())}>
-          <Text class="text-(length:--z-12)">提交已暂存更改…</Text>
+      {canCommit() ? (
+        <MenuItem
+          class={ITEM}
+          onSelect={() =>
+            later.set(() => {
+              if (!isVcsCommitSelected(c())) setVcsCommitSelected(c(), true);
+              openCommitDialog();
+            })
+          }
+        >
+          <Text class="text-(length:--z-12)">提交更改…</Text>
         </MenuItem>
       ) : null}
       <MenuSection title="打开" />
@@ -1051,26 +1085,50 @@ export function VcsView() {
             onPress={() => query.set("")}
           />
         ) : null}
-        {vcsCommitRepo() ? (
-          <View class="shrink-0 flex-row items-center gap-(--z-4)">
+        {vcsTab() === "worktree" && vcsStatus() ? (
+          <View class="shrink-0 flex-row items-center gap-(--z-2)">
+            <IconButton
+              testID="vcs-commit-all"
+              glyph={GLYPH.expand}
+              label="全选提交文件"
+              tooltip={"勾选全部可提交文件"}
+              size={10}
+              tone="muted"
+              class="size-(--z-20) rounded-(--z-4) border border-border bg-background hover:bg-accent active:bg-accent/70"
+              onPress={() => selectAllVcsCommit()}
+            />
+            <IconButton
+              testID="vcs-commit-none"
+              glyph={GLYPH.clearSelection}
+              label="清空提交勾选"
+              tooltip={"取消勾选全部文件"}
+              size={11}
+              tone="muted"
+              class="size-(--z-20) rounded-(--z-4) border border-border bg-background hover:bg-accent active:bg-accent/70"
+              onPress={() => clearVcsCommitSelection()}
+            />
             <IconButton
               testID="vcs-commit"
               glyph={GLYPH.commit}
-              label={`提交(${vcsStagedCount()})`}
-              tooltip={vcsStagedCount() > 0 ? "提交已暂存的文件" : "先暂存要提交的文件"}
+              label={`提交(${vcsCommitCount()})`}
+              tooltip={
+                vcsCommitCount() > 0
+                  ? "填写提交说明并提交所选文件（支持 git / svn）"
+                  : "先勾选要提交的文件"
+              }
               size={12}
-              tone={vcsStagedCount() > 0 ? "onPrimary" : "muted"}
+              tone={vcsCommitCount() > 0 ? "onPrimary" : "muted"}
               class={cls(
                 "size-(--z-20) rounded-(--z-4) active:opacity-80",
-                vcsStagedCount() > 0
+                vcsCommitCount() > 0
                   ? "bg-primary hover:bg-primary/90"
                   : "border border-border bg-muted opacity-60",
               )}
               onPress={() => {
-                if (vcsStagedCount() > 0) openCommitDialog();
+                if (vcsCommitCount() > 0) openCommitDialog();
               }}
             />
-            <Text class="text-(length:--z-10) text-muted-foreground">{vcsStagedCount()}</Text>
+            <Text class="text-(length:--z-10) text-muted-foreground">{vcsCommitCount()}</Text>
           </View>
         ) : null}
         <Text

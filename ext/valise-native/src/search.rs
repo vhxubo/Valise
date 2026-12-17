@@ -439,6 +439,84 @@ pub fn search_text(
     })
 }
 
+/// 列出在范围内包含字面量 `query` 的文件路径（同一套忽略 / 排除 / 大小规则），
+/// 供文本替换复用。返回 `(文件列表, 告警)`，路径已去重排序。
+pub fn list_match_files(
+    settings: &Settings,
+    roots: &[RootInfo],
+    query: &str,
+) -> Result<(Vec<String>, Vec<String>), String> {
+    let rg = tools::require_rg(settings)?;
+    let mut warnings = Vec::new();
+    let mut jobs = Vec::new();
+    for root in roots {
+        if !paths::is_dir(&root.path) {
+            warnings.push(format!("跳过不存在的文件夹：{}", root.path));
+            continue;
+        }
+        let args = base_rg_list_args(settings, query, &root.path);
+        let exe = rg.path.clone();
+        let root = root.clone();
+        let handle = std::thread::spawn(move || sysproc::run(&exe, &args).map(|o| o.stdout));
+        jobs.push((root, handle));
+    }
+    if jobs.is_empty() {
+        return Err("当前搜索范围内没有可搜索的文件夹，请先绑定文件夹。".into());
+    }
+
+    let mut seen = std::collections::HashSet::new();
+    let mut files = Vec::new();
+    for (root, handle) in jobs {
+        match handle.join() {
+            Ok(Ok(bytes)) => {
+                for line in String::from_utf8_lossy(&bytes).lines() {
+                    let path = line.trim_end_matches(['\r', '\n']);
+                    if path.is_empty() {
+                        continue;
+                    }
+                    if seen.insert(path.to_ascii_lowercase()) {
+                        files.push(path.to_string());
+                    }
+                }
+            }
+            Ok(Err(e)) => warnings.push(format!("{}：rg 调用失败（{e}）", root.folder_name)),
+            Err(_) => warnings.push(format!("{}：rg 线程异常结束", root.folder_name)),
+        }
+    }
+    files.sort();
+    Ok((files, warnings))
+}
+
+fn base_rg_list_args(settings: &Settings, query: &str, root: &str) -> Vec<String> {
+    let mut args: Vec<String> = vec![
+        "--files-with-matches".into(),
+        "--no-messages".into(),
+        "--color".into(),
+        "never".into(),
+        "--fixed-strings".into(),
+        "--max-filesize".into(),
+        format!("{}M", settings.max_file_size_mb.max(1)),
+    ];
+    if !settings.respect_ignore {
+        args.push("--no-ignore".into());
+        args.push("--no-ignore-vcs".into());
+    }
+    if settings.follow_symlinks {
+        args.push("--follow".into());
+    }
+    for dir in &settings.exclude_dirs {
+        let dir = dir.trim();
+        if !dir.is_empty() {
+            args.push("-g".into());
+            args.push(format!("!**/{dir}/**"));
+        }
+    }
+    args.push("--".into());
+    args.push(query.to_string());
+    args.push(root.to_string());
+    args
+}
+
 fn base_rg_args(settings: &Settings, query: &str, root: &str) -> Vec<String> {
     let mut args: Vec<String> = vec![
         "--json".into(),
@@ -458,13 +536,6 @@ fn base_rg_args(settings: &Settings, query: &str, root: &str) -> Vec<String> {
     }
     if settings.follow_symlinks {
         args.push("--follow".into());
-    }
-    for ext in &settings.text_extensions {
-        let ext = ext.trim().trim_start_matches('.');
-        if !ext.is_empty() {
-            args.push("-g".into());
-            args.push(format!("*.{ext}"));
-        }
     }
     for dir in &settings.exclude_dirs {
         let dir = dir.trim();
@@ -639,17 +710,6 @@ mod tests {
             .expect("命中 app_config.txt");
         assert_eq!(hit.line, 2);
         assert!(hit.text.contains("needle in a haystack"));
-        done();
-    }
-
-    #[test]
-    fn rg_respects_extension_whitelist() {
-        let (dir, done) = sandbox("ext");
-        let mut settings = Settings::default();
-        settings.text_extensions = vec!["md".into()];
-        let out = search_text(&settings, &roots(&dir), "nothing").expect("rg 可用");
-        let names: Vec<String> = out.hits.iter().map(|h| h.name.clone()).collect();
-        assert_eq!(names, vec!["readme.md".to_string()]);
         done();
     }
 

@@ -1,13 +1,21 @@
 /** 通用弹层：消息框、单行输入、选项列表、轻提示。 */
 
 import { Scroll, Text, View, signal } from "nsh";
-import { Button, Dialog, Input } from "nsh/base";
+import { Button, Checkbox, Dialog, Input } from "nsh/base";
 
 import {
   cancelRepoPick,
   clearRepoSelection,
+  closeCommitDialog,
+  commitBody,
+  commitBusy,
+  commitError,
+  commitOpen,
   commitRepoPick,
+  commitSubject,
+  confirmCommit,
   dialog,
+  isVcsCommitSelected,
   notice,
   picker,
   prompt,
@@ -16,17 +24,27 @@ import {
   repoFlatNodes,
   repoPick,
   selectAllRepos,
+  setVcsCommitRepoSelected,
+  setVcsCommitSelected,
   toggleRepoExpand,
   toggleRepoNode,
+  vcsCommitCount,
+  vcsCommitGroups,
   zipProgress,
   zipProgressOpen,
 } from "../store";
+import { isCommittable } from "../vcs";
 import { CENTER_LAYER_STYLE, cls, shortPath } from "../ui";
 import { tip } from "../tip";
 
 const CARD = "w-[520px] gap-3 rounded-xl border border-border bg-card p-3 shadow-2xl";
 
 const REPO_CARD = "w-[600px] gap-2 rounded-xl border border-border bg-card p-3 shadow-2xl";
+
+const COMMIT_CARD = "w-[560px] gap-3 rounded-xl border border-border bg-card p-3 shadow-2xl";
+
+const CHECK_INDICATOR =
+  "size-3.5 shrink-0 items-center justify-center rounded-[3px] border border-input bg-card checked:border-primary checked:bg-primary disabled:opacity-40";
 
 const BTN_PRIMARY =
   "h-7 items-center justify-center rounded-md bg-primary px-3 hover:bg-primary/90 active:bg-primary/80";
@@ -136,6 +154,9 @@ export function Dialogs() {
 
       {/* 仓库层级选择 */}
       {repoPick() ? <RepoPickBox /> : null}
+
+      {/* 提交更改（git / svn 通用：勾选文件 + 提交说明） */}
+      {commitOpen() ? <CommitBox /> : null}
 
       {/* 压缩进度：可见性单独订阅，进度数值变化不重建弹窗 */}
       {zipProgressOpen() ? <ZipProgressBox /> : null}
@@ -264,6 +285,186 @@ function PromptBox() {
       </View>
     </Dialog>
   );
+}
+
+/** 提交弹窗：按仓库分组勾选要提交的文件（多选控制）+ 填写提交说明并提交。 */
+function CommitBox() {
+  const total = vcsCommitCount;
+  const groups = vcsCommitGroups;
+  const submitting = () => commitBusy();
+  return (
+    <Dialog
+      open
+      backdropClass="bg-scrim"
+      style={CENTER_LAYER_STYLE}
+      onOpenChange={(e) => {
+        if (!e.open) closeCommitDialog();
+      }}
+    >
+      <View class={COMMIT_CARD} testID="commit-dialog">
+        <View class="gap-1">
+          <Text class="text-[13px] font-semibold text-foreground">提交更改</Text>
+          <Text class="text-[11px] text-muted-foreground">
+            {`已勾选 ${total()} 个文件：git 提交时自动暂存所选文件；svn 直接提交所选文件（未纳入版本控制的文件需先添加）。`}
+          </Text>
+        </View>
+
+        <Scroll class="max-h-[240px] gap-1 rounded-md border border-border bg-muted/30 p-1">
+          <Each of={groups()}>
+            {(g) => {
+              const committableCount = () => {
+                const list = g().changes;
+                let n = 0;
+                for (const c of list) if (isCommittable(c)) n += 1;
+                return n;
+              };
+              const allChecked = () =>
+                committableCount() > 0 && g().selectedCount === committableCount();
+              return (
+                <View class="gap-0">
+                  <View class="flex-row items-center gap-1.5 px-1 py-1">
+                    <Checkbox
+                      testID={`commit-repo-${g().title}`}
+                      checked={allChecked()}
+                      disabled={committableCount() === 0}
+                      accessibilityLabel={`全选 ${g().title} 的可提交文件`}
+                      indicatorClass={CHECK_INDICATOR}
+                      indicator={
+                        allChecked() ? (
+                          <Text class="text-[9px] font-bold text-primary-foreground">✓</Text>
+                        ) : null
+                      }
+                      class="size-3.5 shrink-0"
+                      onChange={(e) => setVcsCommitRepoSelected(g(), e.checked)}
+                    />
+                    <View class={cls("shrink-0 rounded px-1 py-px", kindTone(g().repoKind))}>
+                      <Text class={cls("text-[9px] font-semibold uppercase", kindText(g().repoKind))}>
+                        {g().repoKind}
+                      </Text>
+                    </View>
+                    <Text class="shrink-0 text-[11px] font-medium text-foreground">{g().title}</Text>
+                    <View class="flex-1" />
+                    <Text class="shrink-0 text-[10px] text-muted-foreground">
+                      {`已选 ${g().selectedCount}/${committableCount()}`}
+                    </Text>
+                  </View>
+                  <Each of={g().changes}>
+                    {(c) => {
+                      const ok = () => isCommittable(c());
+                      const checked = () => ok() && isVcsCommitSelected(c());
+                      return (
+                        <Checkbox
+                          testID={`commit-file-${c().name}`}
+                          checked={checked()}
+                          disabled={!ok()}
+                          accessibilityLabel={
+                            ok()
+                              ? `${c().name}（${c().statusText}）`
+                              : `${c().name} 未纳入版本控制，请先添加到版本库`
+                          }
+                          indicatorClass={CHECK_INDICATOR}
+                          indicator={
+                            checked() ? (
+                              <Text class="text-[9px] font-bold text-primary-foreground">✓</Text>
+                            ) : null
+                          }
+                          class={cls(
+                            "flex-row items-center gap-1.5 rounded px-1 py-0.5 hover:bg-accent/60",
+                            ok() ? "" : "opacity-50",
+                          )}
+                          onChange={(e) => setVcsCommitSelected(c(), e.checked)}
+                        >
+                          <View
+                            class={cls(
+                              "min-w-[18px] shrink-0 items-center justify-center rounded px-1 py-px",
+                              statusToneClass(c().status),
+                            )}
+                          >
+                            <Text class="font-mono text-[9px] font-semibold">{c().status}</Text>
+                          </View>
+                          <Text class="shrink-0 text-[11px] text-foreground">{c().name}</Text>
+                          <Text class="flex-1 text-[10px] text-muted-foreground truncate">
+                            {c().relativePath}
+                          </Text>
+                          <Text class="shrink-0 text-[9px] text-muted-foreground">{c().statusText}</Text>
+                        </Checkbox>
+                      );
+                    }}
+                  </Each>
+                </View>
+              );
+            }}
+          </Each>
+        </Scroll>
+
+        <View class="gap-1">
+          <Text class="text-[11px] font-medium text-foreground">提交说明</Text>
+          <Input
+            testID="commit-subject"
+            class="h-8 rounded-md border border-input bg-background px-2 text-[12px] text-foreground"
+            value={commitSubject()}
+            placeholder="必填：一句话说明本次修改（如 feat: ...）"
+            maxLength={200}
+            autoFocus
+            onChange={(e) => {
+              commitSubject.set(e.value);
+              if (commitError()) commitError.set("");
+            }}
+          />
+          <Input
+            testID="commit-body"
+            multiline
+            class="min-h-[64px] rounded-md border border-input bg-background px-2 py-1.5 text-[12px] text-foreground"
+            value={commitBody()}
+            placeholder="详细说明（可选）"
+            onChange={(e) => commitBody.set(e.value)}
+          />
+        </View>
+        {commitError() ? (
+          <Text testID="commit-error" class="text-[11px] text-destructive">
+            {commitError()}
+          </Text>
+        ) : null}
+        <View class="flex-row justify-end gap-2">
+          <Button testID="commit-cancel" class={BTN_OUTLINE} onPress={() => closeCommitDialog()}>
+            <Text class="text-[12px] font-medium text-foreground">取消</Text>
+          </Button>
+          <Button
+            testID="commit-confirm"
+            class={cls(BTN_PRIMARY, submitting() || total() === 0 ? "opacity-60" : "")}
+            onPress={() => {
+              if (submitting()) return;
+              void confirmCommit();
+            }}
+          >
+            <Text class="text-[12px] font-medium text-primary-foreground">
+              {submitting() ? "提交中…" : `提交(${total()})`}
+            </Text>
+          </Button>
+        </View>
+      </View>
+    </Dialog>
+  );
+}
+
+/** 提交弹窗里的状态徽标配色（与变更列表一致）。 */
+function statusToneClass(status: string): string {
+  switch (status) {
+    case "M":
+      return "bg-warning/15 text-warning";
+    case "A":
+    case "C":
+      return "bg-success/15 text-success";
+    case "D":
+    case "!":
+      return "bg-destructive/15 text-destructive";
+    case "R":
+      return "bg-primary/15 text-primary";
+    case "U":
+      return "bg-destructive/20 text-destructive";
+    default:
+      return "bg-muted text-muted-foreground";
+  }
 }
 
 function PickerBox() {
