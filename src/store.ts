@@ -173,6 +173,13 @@ export const repoChecked = signal<string[]>([]);
 export const repoExpanded = signal<string[]>([]);
 export const fileResult = signal<FileSearchResult | null>(null);
 export const textResult = signal<TextSearchResult | null>(null);
+/** 「最近修改」默认视图的结果（选中侧边栏文件夹且未搜索 / 未浏览目录时展示）。 */
+export const recentResult = signal<FileSearchResult | null>(null);
+export const recentLoading = signal(false);
+export const recentError = signal<string | null>(null);
+let recentSeq = 0;
+/** 默认视图最多展示多少条最近修改的文件。 */
+const RECENT_LIMIT = 100;
 /**
  * 文件名 / 文本模式下左栏当前是否展示搜索结果。
  * false 时左栏展示当前文件夹的目录条目（浏览态），没有浏览目录则显示空态。
@@ -404,9 +411,18 @@ export const selectedFolderIds = signal<string[]>([]);
 // Shift 连选的锚点：记录上一次普通/Ctrl 点击的文件夹。
 const selectionAnchor = signal<string | null>(null);
 
+/** 是否有可用于「最近修改」默认视图的范围（选中了文件夹或显式查看全部文件夹）。 */
+export const hasRecentScope = computed(
+  () => selectedFolderIds().length > 0 || allFoldersSelected(),
+);
+
 // ---- 派生 ---------------------------------------------------------------
 
 export const rows = computed<Row[]>(() => {
+  if (mode() !== "vcs" && showingRecent()) {
+    const rr = recentResult();
+    return rr ? fromFileHits(rr.hits) : [];
+  }
   if (mode() === "files") {
     const r = fileResult();
     return r ? fromFileHits(r.hits) : [];
@@ -503,8 +519,10 @@ export function selectFolder(folderId: string, control: boolean, shift: boolean)
   if (mode() === "vcs") {
     loadVcs();
   } else {
-    // 范围变化后退出文件夹浏览态（预览文件夹由双击显式打开）。
+    // 范围变化后退出文件夹浏览态（预览文件夹由双击显式打开），
+    // 未搜索时左栏自动展示新范围的最近修改文件。
     exitBrowseState();
+    syncRecentView();
   }
 }
 
@@ -530,6 +548,7 @@ export function toggleGroupFolders(groupId: string) {
     else resetVcsScope();
   } else {
     exitBrowseState();
+    syncRecentView();
   }
 }
 
@@ -549,6 +568,7 @@ export function selectAllFolders() {
     return;
   }
   exitBrowseState();
+  syncRecentView();
 }
 
 export function clearFolderSelection() {
@@ -559,6 +579,7 @@ export function clearFolderSelection() {
     resetVcsScope();
   } else {
     exitBrowseState();
+    syncRecentView();
   }
 }
 
@@ -680,6 +701,14 @@ export const browseDirPath = signal("");
 export const browseDirData = signal<FilePreview | null>(null);
 export const browseDirLoading = signal(false);
 let browseSeq = 0;
+
+/**
+ * 文件名 / 文本模式下是否展示「最近修改」默认列表：
+ * 没有进行中的搜索、没有进入文件夹浏览，且选中有范围（选中文件夹 / 全部文件夹）。
+ */
+export const showingRecent = computed(
+  () => mode() !== "vcs" && !searchActive() && !browseDirPath() && hasRecentScope(),
+);
 
 // 浏览态：右栏当前选中子目录的条目（左栏展示当前级，右栏展示下级）。
 export const browseChildData = signal<FilePreview | null>(null);
@@ -822,6 +851,50 @@ function exitBrowseState() {  browseSeq += 1;
   closePreview();
 }
 
+// ---- 默认视图：最近修改的文件 ----------------------------------------------
+
+/** 清空「最近修改」结果并作废进行中的请求。 */
+function resetRecent() {
+  recentSeq += 1;
+  recentResult.set(null);
+  recentLoading.set(false);
+  recentError.set(null);
+}
+
+/** 读取当前范围（选中文件夹 / 全部文件夹）内最近修改的文件。 */
+async function loadRecent() {
+  if (!showingRecent()) return;
+  const cfg = config();
+  if (!cfg) return;
+  const ids = allFoldersSelected() ? cfg.groups.map((g) => g.id) : cfg.activeGroups;
+  const folderIds = selectedFolderIds();
+  const seq = ++recentSeq;
+  recentLoading.set(true);
+  recentError.set(null);
+  try {
+    const r = await Valise.recentFiles(ids, folderIds, RECENT_LIMIT);
+    if (seq !== recentSeq) return;
+    recentResult.set(r);
+    pruneSelection(fromFileHits(r.hits).map((row) => row.key));
+  } catch (e) {
+    if (seq !== recentSeq) return;
+    recentResult.set(null);
+    recentError.set(errText(e));
+  } finally {
+    if (seq === recentSeq) recentLoading.set(false);
+  }
+}
+
+/**
+ * 范围 / 模式变化后同步「最近修改」默认视图：
+ * 当前会展示它时加载 / 刷新；范围被清空时丢弃旧结果与进行中的请求。
+ */
+function syncRecentView() {
+  if (mode() === "vcs") return;
+  if (showingRecent()) void loadRecent();
+  else if (!hasRecentScope()) resetRecent();
+}
+
 /**
  * 从侧栏固定文件夹进入文件夹浏览：设为搜索范围、清空搜索态、左栏加载该目录条目。
  * 变更模式下会先切到文件名模式。
@@ -843,6 +916,7 @@ export async function openFolderBrowse(folderId: string, path: string) {
   searchActive.set(false);
   fileResult.set(null);
   textResult.set(null);
+  resetRecent();
   collapsed.set({});
   treeCollapsed.set({});
   clearRowSelection();
@@ -1051,11 +1125,12 @@ async function refreshSearchResults() {
   }
 }
 
-/** 刷新当前模式下的文件列表（搜索结果 / 浏览目录 / 子目录 / 预览）；变更模式走 loadVcs。 */
+/** 刷新当前模式下的文件列表（搜索结果 / 最近修改 / 浏览目录 / 子目录 / 预览）；变更模式走 loadVcs。 */
 async function refreshFileLists() {
   if (mode() === "vcs") return;
   const tasks: Promise<void>[] = [];
   if (searchActive()) tasks.push(refreshSearchResults());
+  if (showingRecent()) tasks.push(loadRecent());
   if (browseDirPath()) tasks.push(refreshBrowseDir());
   if (browseChildData()) tasks.push(refreshBrowseChild());
   if (previewTarget()) tasks.push(refreshOpenPreview());
@@ -1122,6 +1197,7 @@ export function clearSearch() {
   textResult.set(null);
   collapsed.set({});
   treeCollapsed.set({});
+  syncRecentView();
 }
 
 /** 当前多选里涉及的唯一文件数（文本模式同一文件多行只算一个）。 */
@@ -1411,6 +1487,7 @@ export function switchMode(next: SearchMode) {
   mode.set(next);
   fileResult.set(null);
   textResult.set(null);
+  resetRecent();
   collapsed.set({});
   treeCollapsed.set({});
   searchActive.set(false);
@@ -1448,6 +1525,8 @@ export function switchMode(next: SearchMode) {
     }
   }
   // 文件名 ↔ 文本：保留当前范围与浏览目录，只退出搜索态（上方已清空搜索结果与搜索词）。
+  // 没有浏览目录时回到默认视图：有选中范围则展示最近修改的文件。
+  syncRecentView();
 }
 
 export function switchGroupMode(next: GroupMode) {
@@ -2349,6 +2428,15 @@ function applyRenamed(oldPath: string, newPath: string, newName: string) {
       ),
     });
   }
+  const rec = recentResult();
+  if (rec) {
+    recentResult.set({
+      ...rec,
+      hits: rec.hits.map((h) =>
+        h.path.toLowerCase() === k ? { ...h, path: newPath, name: newName, ext } : h,
+      ),
+    });
+  }
   const remap = (key: string) => (key.includes(oldPath) ? key.split(oldPath).join(newPath) : key);
   selectedKeys.set(selectedKeys().map(remap));
   const anchor = resultSelectionAnchor();
@@ -2441,6 +2529,8 @@ function applyTrashed(path: string) {
   if (fr) fileResult.set({ ...fr, hits: fr.hits.filter((h) => h.path.toLowerCase() !== k) });
   const tr = textResult();
   if (tr) textResult.set({ ...tr, hits: tr.hits.filter((h) => h.path.toLowerCase() !== k) });
+  const rec = recentResult();
+  if (rec) recentResult.set({ ...rec, hits: rec.hits.filter((h) => h.path.toLowerCase() !== k) });
   selectedKeys.set(selectedKeys().filter((key) => !key.toLowerCase().includes(k)));
 }
 

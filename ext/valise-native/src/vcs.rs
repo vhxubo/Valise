@@ -661,6 +661,45 @@ fn svn_status_for_root(
     changes
 }
 
+/// 列出 `root` 所在 svn 工作副本里被 svn 忽略的路径（绝对路径）。
+/// 不在 svn 工作副本内、svn 不可用或命令失败时返回空列表。
+pub(crate) fn svn_ignored_entries(root: &str) -> Vec<String> {
+    let Some(repo) = detect_repo(root) else {
+        return Vec::new();
+    };
+    if repo.kind != "svn" {
+        return Vec::new();
+    }
+    let args = svn_args(&[s("status"), s("--xml"), s("--no-ignore"), s(".")]);
+    let Ok(out) = run_cmd(Some(root), "svn", &args) else {
+        return Vec::new();
+    };
+    if !out.status.success() {
+        return Vec::new();
+    }
+    let xml = String::from_utf8_lossy(&out.stdout);
+    let mut ignored = Vec::new();
+    for (rel, item) in parse_svn_status_xml(&xml).unwrap_or_default() {
+        if item != "ignored" {
+            continue;
+        }
+        let rel = rel
+            .strip_prefix(".\\")
+            .or_else(|| rel.strip_prefix("./"))
+            .unwrap_or(rel.as_str());
+        if rel.is_empty() {
+            continue;
+        }
+        let abs = if Path::new(rel).is_absolute() {
+            rel.to_string()
+        } else {
+            join_abs(root, rel)
+        };
+        ignored.push(abs);
+    }
+    ignored
+}
+
 // ---- svn：历史修订 ---------------------------------------------------------
 
 struct SvnLogEntry {

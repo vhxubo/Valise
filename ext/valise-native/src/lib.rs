@@ -205,6 +205,29 @@ impl Valise {
         .await
     }
 
+    /// 列出范围内最近修改的文件（按修改时间从新到旧，最多 `limit` 条）。
+    /// 始终排除 ignore 文件（.gitignore / .ignore / svn 忽略项）与 `exclude_dirs`。
+    /// `folder_ids` 非空时只看这些选中的固定文件夹，否则按 `group_ids`（生效分组）。
+    pub async fn recent_files(
+        group_ids: Vec<String>,
+        folder_ids: Vec<String>,
+        limit: u32,
+    ) -> Result<FileSearchResult, String> {
+        off(move || {
+            let cfg = config::load()?;
+            let roots = if folder_ids.is_empty() {
+                config::collect_roots(&cfg, &group_ids)
+            } else {
+                config::collect_selected_roots(&cfg, &folder_ids)
+            };
+            if roots.is_empty() {
+                return Err("当前搜索范围内还没有固定文件夹，先拖入一个文件夹试试。".into());
+            }
+            search::recent_files(&cfg.settings, &roots, limit)
+        })
+        .await
+    }
+
     /// 文本内容搜索（`rg`），返回文件路径、分组、行号与匹配行。
     /// `folder_ids` 非空时只搜这些选中的固定文件夹。
     pub async fn search_text(

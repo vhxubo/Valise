@@ -2,7 +2,42 @@
 // 验证 fd / rg 的结果真的进了列表并带行号。
 import { expect, test } from "nsh/test";
 
-import { SRC_DIR, addPathViaMenu, boot, ensureExtBound, findCargo } from "./test-helpers";
+import {
+  SRC_DIR,
+  addPathViaMenu,
+  boot,
+  ensureExtBound,
+  findCargo,
+} from "./test-helpers";
+
+const PREVIEW_DIR = "C:\\Users\\92512\\Documents\\dev\\Valise\\test-fixtures-preview";
+const PREVIEW_FOLDER = "test-fixtures-preview";
+
+test("选中文件夹默认展示最近修改的文件，替代空态引导", async () => {
+  const app = await boot();
+  await app.press("文件名");
+  await addPathViaMenu(app, "default", PREVIEW_DIR);
+  await app.waitUntil(() => !app.texts().includes("手动添加文件夹"), { timeout: 12000 });
+  await app.waitUntil(() => app.texts().some((t) => t.includes(PREVIEW_FOLDER)), {
+    timeout: 12000,
+  });
+
+  await app.press(`id:folder-${PREVIEW_FOLDER}`);
+  await app.waitUntil(
+    () => app.texts().join("\n").includes(`选中文件夹：${PREVIEW_FOLDER}`),
+    { timeout: 8000 },
+  );
+  await app.waitUntil(() => app.shows("id:recent-pane"), { timeout: 8000 });
+  await app.waitUntil(() => app.shows("id:result-sample.md"), { timeout: 8000 });
+
+  const texts = app.texts().join("\n");
+  expect(texts).toContain("最近修改");
+  expect(texts).not.toContain("输入关键词开始搜索");
+  // 夹具里 sample.md 修改时间最新，应排在 sample.txt 前面。
+  const md = app.layout("id:result-sample.md")!;
+  const txt = app.layout("id:result-sample.txt")!;
+  expect(md.y).toBeLessThan(txt.y);
+});
 
 test("文件名结果渲染成分组段", async () => {
   const app = await boot();

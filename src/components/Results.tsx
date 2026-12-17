@@ -41,6 +41,8 @@ import {
   previewTarget,
   previewWidth,
   query,
+  recentError,
+  recentLoading,
   replaceOpen,
   replaceText,
   replacing,
@@ -52,6 +54,7 @@ import {
   searchActive,
   searchTreeCollapsibleKeys,
   searchTreeRows,
+  showingRecent,
   sections,
   selectRow,
   setPaletteInput,
@@ -86,6 +89,7 @@ import {
   relativePathUnder,
   shortPath,
 } from "../ui";
+import { formatTimestamp } from "../vcs";
 import { AgentMenu } from "./AgentMenu";
 import {
   CopyMoreMenu,
@@ -153,8 +157,8 @@ function GhostButton(props: { glyph: string; label: string; onPress: () => void;
  */
 const pressState = { at: 0, key: "" };
 
-/** 单条结果（文件名命中 / 文本命中）。`guides` 是树状视图里的层级引导线数量。 */
-function ResultRow(props: { row: () => Row; guides?: number }) {
+/** 单条结果（文件名命中 / 文本命中 / 最近修改默认列表）。`guides` 是树状视图里的层级引导线数量。 */
+function ResultRow(props: { row: () => Row; guides?: number; recent?: boolean }) {
   const r = props.row;
   const later = useMenuLater();
   const isSelected = () => selectedKeys().includes(r().key);
@@ -238,6 +242,11 @@ function ResultRow(props: { row: () => Row; guides?: number }) {
                 <Text class="flex-1 text-(length:--z-10) text-muted-foreground truncate">
                   {pathTailParts([r().groupName, r().rootName, relDir()])}
                 </Text>
+                {props.recent && r().modified > 0 ? (
+                  <Text class="shrink-0 text-(length:--z-10) text-muted-foreground">
+                    {formatTimestamp(r().modified)}
+                  </Text>
+                ) : null}
                 {r().size > 0 ? (
                   <Text class="shrink-0 text-(length:--z-10) text-muted-foreground">{formatBytes(r().size)}</Text>
                 ) : null}
@@ -465,6 +474,63 @@ function EmptyState() {
           <ExampleChip text="report" />
         </View>
       ) : null}
+    </View>
+  );
+}
+
+/**
+ * 默认视图：选中侧边栏文件夹且未搜索 / 未浏览目录时，按修改时间从新到旧
+ * 展示最近修改的文件（后端已排除 ignore / svn 忽略项与排除目录）。
+ */
+function RecentPane() {
+  return (
+    <View testID="recent-pane" class="flex-1" style={{ minWidth: 0, minHeight: 0 }}>
+      <View
+        class="flex-row items-center gap-(--z-6) border-b border-border bg-card/60 px-(--z-8) py-(--z-4)"
+        style={{ minWidth: 0 }}
+      >
+        <Text class="shrink-0 text-(length:--z-11) font-semibold text-foreground">最近修改</Text>
+        <View class="rounded-full bg-primary/10 px-(--z-6) py-px">
+          <Text testID="recent-count" class="text-(length:--z-9) font-medium text-primary">
+            {rows().length}
+          </Text>
+        </View>
+        {recentLoading() ? (
+          <View class="flex-row items-center gap-(--z-4)">
+            <View class="size-(--z-6) rounded-full bg-warning" />
+            <Text class="text-(length:--z-10) text-muted-foreground">读取中…</Text>
+          </View>
+        ) : null}
+        <View class="flex-1" />
+        <Text
+          tooltip={tip("已排除 .gitignore / .ignore / svn 忽略项与排除目录")}
+          class="text-(length:--z-10) text-muted-foreground truncate"
+        >
+          按修改时间 · 已排除忽略项
+        </Text>
+      </View>
+      {recentError() ? (
+        <View class="items-center justify-center gap-(--z-4) p-(--z-16)">
+          <Text class="text-(length:--z-12) font-semibold text-destructive">无法读取最近修改</Text>
+          <Text class="text-center text-(length:--z-11) text-muted-foreground">{recentError()}</Text>
+        </View>
+      ) : rows().length === 0 && !recentLoading() ? (
+        <View
+          testID="recent-empty"
+          class="flex-1 items-center justify-center gap-(--z-6) p-(--z-16)"
+        >
+          <Text class="text-(length:--z-12) font-semibold text-foreground">没有可展示的文件</Text>
+          <Text class="text-center text-(length:--z-11) text-muted-foreground">
+            该范围内没有未被忽略的文件。
+          </Text>
+        </View>
+      ) : (
+        <Scroll class="flex-1 px-(--z-6) py-(--z-4)">
+          <View class="gap-0">
+            <Each of={rows()}>{(r) => <ResultRow row={r} recent />}</Each>
+          </View>
+        </Scroll>
+      )}
     </View>
   );
 }
@@ -836,6 +902,8 @@ export function SearchPane() {
           {!searchActive() ? (
             browseDirPath() ? (
               <DirBrowsePane />
+            ) : showingRecent() ? (
+              <RecentPane />
             ) : (
               <EmptyState />
             )
@@ -927,7 +995,9 @@ export function SearchPane() {
               tooltip={
                 !searchActive() && browseDirPath()
                   ? "单击文件夹在右侧看下级；单击文件预览；双击用系统程序打开；「上级」返回上一级。"
-                  : "单击预览文件，双击用默认程序打开；Ctrl / Shift 多选；↑↓ 切换选中行，Enter 打开当前行；右键查看更多操作。"
+                  : !searchActive() && showingRecent()
+                    ? "默认按修改时间从新到旧展示最近修改的文件（已排除忽略项）；单击预览，双击打开，Ctrl / Shift 多选。"
+                    : "单击预览文件，双击用默认程序打开；Ctrl / Shift 多选；↑↓ 切换选中行，Enter 打开当前行；右键查看更多操作。"
               }
               size={11}
               class="size-(--z-20)"

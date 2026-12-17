@@ -78,6 +78,305 @@ pub fn search_files(
     })
 }
 
+/// 「最近修改」默认视图的候选文件。
+struct RecentCandidate {
+    path: String,
+    /// 修改时间（Unix 秒 + 纳秒，用于同秒内排序）。
+    secs: u64,
+    nanos: u32,
+    /// 所属根目录在 `roots` 里的下标。
+    root_idx: usize,
+}
+
+/// 最近修改的文件（按修改时间从新到旧）。
+///
+/// 排除规则固定为「忽略语义」：始终遵循 `.gitignore` / `.ignore` 等忽略文件
+/// （不受 `settings.respect_ignore` 影响），同时应用 `exclude_dirs`，并过滤
+/// svn 工作副本里被 `svn:ignore` / 全局忽略规则排除的路径。
+pub fn recent_files(
+    settings: &Settings,
+    roots: &[RootInfo],
+    limit: u32,
+) -> Result<FileSearchResult, String> {
+    let started = Instant::now();
+    let mut warnings = Vec::new();
+
+    let valid: Vec<RootInfo> = roots
+        .iter()
+        .filter(|r| {
+            if paths::is_dir(&r.path) {
+                true
+            } else {
+                warnings.push(format!("跳过不存在的文件夹：{}", r.path));
+                false
+            }
+        })
+        .cloned()
+        .collect();
+    if valid.is_empty() {
+        return Err("当前范围内没有可用的文件夹，请先绑定文件夹。".into());
+    }
+
+    let cap = limit.clamp(1, 500) as usize;
+    let fd = tools::locate("fd.exe", &settings.fd_path);
+    let rg = tools::locate("rg.exe", &settings.rg_path);
+
+    // 每个根目录并行扫描 + 过滤，再统一按修改时间合并排序。
+    let mut jobs = Vec::new();
+    for (idx, root) in valid.iter().enumerate() {
+        let settings = settings.clone();
+        let root = root.clone();
+        let fd_path = fd.as_ref().map(|t| t.path.clone());
+        let rg_path = rg.as_ref().map(|t| t.path.clone());
+        let handle = std::thread::spawn(move || {
+            scan_recent_root(&settings, &root, idx, fd_path.as_deref(), rg_path.as_deref())
+        });
+        jobs.push(handle);
+    }
+
+    let mut candidates: Vec<RecentCandidate> = Vec::new();
+    for handle in jobs {
+        match handle.join() {
+            Ok((items, mut warns)) => {
+                candidates.extend(items);
+                warnings.append(&mut warns);
+            }
+            Err(_) => warnings.push("最近修改扫描线程异常结束".into()),
+        }
+    }
+
+    candidates.sort_by(|a, b| {
+        b.secs
+            .cmp(&a.secs)
+            .then_with(|| b.nanos.cmp(&a.nanos))
+            .then_with(|| a.path.to_lowercase().cmp(&b.path.to_lowercase()))
+    });
+    let truncated = candidates.len() > cap;
+    if truncated {
+        candidates.truncate(cap);
+    }
+
+    let hits = candidates
+        .into_iter()
+        .map(|c| make_file_hit(&c.path, &valid[c.root_idx]))
+        .collect();
+    let command = match &fd {
+        Some(t) => sysproc::preview(&t.path, &fd_recent_args(settings, &valid[0].path)),
+        None => match &rg {
+            Some(t) => format!(
+                "{}  (cwd={})",
+                sysproc::preview(&t.path, &rg_recent_args(settings)),
+                valid[0].path
+            ),
+            None => "内置遍历（最近修改）".to_string(),
+        },
+    };
+
+    Ok(FileSearchResult {
+        hits,
+        roots: valid,
+        elapsed_ms: started.elapsed().as_millis() as u64,
+        truncated,
+        warnings,
+        command,
+        query: String::new(),
+    })
+}
+
+/// 扫描单个根目录：列出文件 → 过滤 svn 忽略项 → 读取修改时间。
+fn scan_recent_root(
+    settings: &Settings,
+    root: &RootInfo,
+    root_idx: usize,
+    fd: Option<&str>,
+    rg: Option<&str>,
+) -> (Vec<RecentCandidate>, Vec<String>) {
+    let mut warnings = Vec::new();
+    let files: Vec<String> = if let Some(fd_path) = fd {
+        let args = fd_recent_args(settings, &root.path);
+        match sysproc::run(fd_path, &args) {
+            Ok(out) if out.status.success() => parse_abs_lines(&out.stdout),
+            Ok(out) => {
+                warnings.push(format!(
+                    "{}：fd 扫描失败（{}）",
+                    root.folder_name,
+                    first_line(&out.stderr)
+                ));
+                Vec::new()
+            }
+            Err(e) => {
+                warnings.push(format!("{}：fd 调用失败（{e}）", root.folder_name));
+                Vec::new()
+            }
+        }
+    } else if let Some(rg_path) = rg {
+        let args = rg_recent_args(settings);
+        match sysproc::run_in(&root.path, rg_path, &args) {
+            Ok(out) if out.status.success() => String::from_utf8_lossy(&out.stdout)
+                .lines()
+                .map(|l| l.trim())
+                .filter(|l| !l.is_empty())
+                .map(|l| Path::new(&root.path).join(l).to_string_lossy().to_string())
+                .collect(),
+            Ok(out) => {
+                warnings.push(format!(
+                    "{}：rg 扫描失败（{}）",
+                    root.folder_name,
+                    first_line(&out.stderr)
+                ));
+                Vec::new()
+            }
+            Err(e) => {
+                warnings.push(format!("{}：rg 调用失败（{e}）", root.folder_name));
+                Vec::new()
+            }
+        }
+    } else {
+        warnings.push(
+            "未找到 fd.exe / rg.exe，已使用内置遍历回退（较慢，也不解析 .gitignore）。安装 fd 可显著提速。"
+                .into(),
+        );
+        walk_all_files(settings, &root.path)
+    };
+
+    // svn 的忽略规则不在 .gitignore 里，需要单独跑 `svn status --no-ignore` 收集。
+    let ignored = crate::vcs::svn_ignored_entries(&root.path);
+
+    let mut items = Vec::with_capacity(files.len());
+    for path in files {
+        if !ignored.is_empty() && path_under_any(&path, &ignored) {
+            continue;
+        }
+        let Ok(meta) = std::fs::metadata(&path) else { continue };
+        if !meta.is_file() {
+            continue;
+        }
+        let (secs, nanos) = meta
+            .modified()
+            .ok()
+            .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+            .map(|d| (d.as_secs(), d.subsec_nanos()))
+            .unwrap_or((0, 0));
+        items.push(RecentCandidate {
+            path,
+            secs,
+            nanos,
+            root_idx,
+        });
+    }
+    (items, warnings)
+}
+
+fn parse_abs_lines(bytes: &[u8]) -> Vec<String> {
+    String::from_utf8_lossy(bytes)
+        .lines()
+        .map(|l| l.trim().to_string())
+        .filter(|l| !l.is_empty())
+        .collect()
+}
+
+fn first_line(bytes: &[u8]) -> String {
+    String::from_utf8_lossy(bytes)
+        .lines()
+        .next()
+        .unwrap_or("")
+        .trim()
+        .to_string()
+}
+
+/// 最近修改模式下的 fd 参数：默认遵循 ignore，不包含 `--no-ignore`。
+fn fd_recent_args(settings: &Settings, root: &str) -> Vec<String> {
+    let mut args: Vec<String> = vec![
+        "--type".into(),
+        "f".into(),
+        "--absolute-path".into(),
+        "--color".into(),
+        "never".into(),
+    ];
+    if settings.follow_symlinks {
+        args.push("--follow".into());
+    }
+    for dir in &settings.exclude_dirs {
+        let dir = dir.trim();
+        if !dir.is_empty() {
+            args.push("-E".into());
+            args.push(dir.to_string());
+        }
+    }
+    args.push("--search-path".into());
+    args.push(root.to_string());
+    args
+}
+
+/// 回退到 rg 列文件时的参数：rg 默认遵循 `.gitignore` / `.ignore` 并跳过隐藏项。
+fn rg_recent_args(settings: &Settings) -> Vec<String> {
+    let mut args: Vec<String> = vec!["--files".into(), "--color".into(), "never".into()];
+    if settings.follow_symlinks {
+        args.push("--follow".into());
+    }
+    for dir in &settings.exclude_dirs {
+        let dir = dir.trim();
+        if !dir.is_empty() {
+            args.push("--glob".into());
+            args.push(format!("!**/{dir}/**"));
+        }
+    }
+    args
+}
+
+/// 没有任何外部工具时的内置遍历（跳过排除目录、隐藏项与符号链接）。
+fn walk_all_files(settings: &Settings, root: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut stack = vec![std::path::PathBuf::from(root)];
+    let excludes: Vec<String> = settings
+        .exclude_dirs
+        .iter()
+        .map(|d| d.trim().to_ascii_lowercase())
+        .filter(|d| !d.is_empty())
+        .collect();
+    while let Some(dir) = stack.pop() {
+        let Ok(entries) = std::fs::read_dir(&dir) else {
+            continue;
+        };
+        for entry in entries.flatten() {
+            let Ok(ft) = entry.file_type() else { continue };
+            let name = entry.file_name().to_string_lossy().to_string();
+            if name.starts_with('.') {
+                continue;
+            }
+            let path = entry.path();
+            if ft.is_dir() {
+                if excludes.iter().any(|e| *e == name.to_ascii_lowercase()) {
+                    continue;
+                }
+                if !settings.follow_symlinks && is_link(&path) {
+                    continue;
+                }
+                stack.push(path);
+            } else if ft.is_file() {
+                out.push(path.to_string_lossy().to_string());
+            }
+        }
+    }
+    out
+}
+
+fn normalize_match_path(p: &str) -> String {
+    p.replace('/', "\\").trim_end_matches('\\').to_lowercase()
+}
+
+/// `path` 是否就是被忽略项或位于某个被忽略目录之下。
+fn path_under_any(path: &str, ignored: &[String]) -> bool {
+    let p = normalize_match_path(path);
+    ignored.iter().any(|ig| {
+        let ig = normalize_match_path(ig);
+        if ig.is_empty() {
+            return false;
+        }
+        p == ig || p.starts_with(&format!("{ig}\\"))
+    })
+}
+
 /// 每个根目录一个 `fd` 子进程，并行跑完再合并。
 fn fd_all(
     settings: &Settings,
@@ -711,6 +1010,53 @@ mod tests {
         assert_eq!(hit.line, 2);
         assert!(hit.text.contains("needle in a haystack"));
         done();
+    }
+
+    #[test]
+    fn recent_files_sorted_by_mtime_and_excludes_ignored() {
+        let base = std::env::temp_dir().join(format!(
+            "valise-recent-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_nanos())
+                .unwrap_or(0)
+        ));
+        fs::create_dir_all(base.join(".git")).unwrap();
+        fs::create_dir_all(base.join("node_modules")).unwrap();
+        fs::write(base.join(".gitignore"), "ignored.txt\nignored_dir/\n").unwrap();
+        fs::write(base.join("old.txt"), "old").unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(40));
+        fs::write(base.join("new.txt"), "new").unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(40));
+        fs::write(base.join("ignored.txt"), "ignored").unwrap();
+        fs::create_dir_all(base.join("ignored_dir")).unwrap();
+        fs::write(base.join("ignored_dir").join("deep.txt"), "ignored").unwrap();
+        fs::write(base.join("node_modules").join("dep.js"), "dep").unwrap();
+        let settings = Settings::default();
+        let out = recent_files(&settings, &roots(&base), 10).expect("最近文件");
+        let names: Vec<String> = out.hits.iter().map(|h| h.name.clone()).collect();
+        assert_eq!(names.first().map(String::as_str), Some("new.txt"), "{names:?}");
+        assert!(names.contains(&"old.txt".to_string()), "{names:?}");
+        assert!(!names.contains(&"ignored.txt".to_string()), "{names:?}");
+        assert!(!names.contains(&"deep.txt".to_string()), "{names:?}");
+        assert!(!names.contains(&"dep.js".to_string()), "{names:?}");
+        assert!(!out.truncated);
+
+        let limited = recent_files(&settings, &roots(&base), 1).expect("最近文件");
+        assert_eq!(limited.hits.len(), 1);
+        assert!(limited.truncated);
+        let _ = fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn ignored_path_matching_respects_directory_boundaries() {
+        let ignored = vec!["C:\\proj\\build".to_string()];
+        assert!(path_under_any("C:/proj/build/a.txt", &ignored));
+        assert!(path_under_any("C:\\PROJ\\BUILD\\sub\\b.txt", &ignored));
+        assert!(path_under_any("C:\\proj\\build", &ignored));
+        assert!(!path_under_any("C:\\proj\\build2\\a.txt", &ignored));
+        assert!(!path_under_any("C:\\proj\\src\\main.rs", &ignored));
     }
 
     #[test]
