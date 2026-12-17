@@ -98,10 +98,43 @@ nsh run      # 开发运行（Win32 窗口，热更新 TSX）
 nsh check    # cargo check + tsc 类型检查
 nsh test     # Rust 单测 + 无头 UI 测试
 nsh build    # 打包 TSX 与 Rust 字节码
-nsh package --target windows -o dist   # 可分发程序：dist/Valise.zip
 ```
 
 > **nsh 版本必须 ≥ 0.8.0。** 低版本在窗口模型 v2 下会把 OLE 拖放目标只注册到隐藏宿主窗口，导致拖拽绑定完全没反应。
 > 升级：`nsh update`（拉不动时手动下载 `nsh-windows-x86_64.zip` 覆盖 `%LOCALAPPDATA%\nsh`），并同步提升扩展 crate 的 `nsh-core` 依赖。
 
 运行所需依赖见上方「安装」。
+
+## 本地打包
+
+在项目根目录依次执行：
+
+```sh
+nsh check                                                              # 类型检查（可选）
+nsh build --release                                                    # 打包 TSX 与 Rust 字节码（压缩 + 去调试信息）
+nsh package --target windows -o dist --app-version 0.1.0 --build 1     # 生成可分发产物
+```
+
+- `--app-version` / `--build` 需与 `nsh.json` 的 `version` / `build` 保持一致。
+- `nsh package` 从预构建 runtime 打包，不重新编译 Rust；首次构建 release runner 约需 15 分钟，后续增量很快。
+- Windows 安装包由 `nsh package` 自动调用 [Inno Setup 6](https://jrsoftware.org/isinfo.php) 的 `ISCC.exe` 编译 `dist/Valise.iss` 生成。需本机已安装（默认 `%LOCALAPPDATA%\Programs\Inno Setup 6\ISCC.exe`）；未安装时只产出目录与 zip，不含 `setup.exe`。
+
+产物（均在 `dist/`）：
+
+| 文件 | 说明 |
+|---|---|
+| `Valise-setup.exe` | 图形安装程序（Inno Setup） |
+| `Valise.zip` | 解压即用（含 `Valise.exe` 与同级 `nsh/`） |
+| `Valise-<version>-windows-x86_64.zip` | 自更新包，供 `latest.json` 引用 |
+| `Valise/Valise.exe` | 已嵌入应用图标的运行时 |
+| `Valise/nsh/icon.ico` | 托盘通知图标 |
+| `Valise.iss` | Inno Setup 脚本（可手动 `ISCC.exe Valise.iss` 重新编译安装包） |
+| `.nsh-updater.json` | 本地更新元数据 |
+
+仅做验证、不需要安装包时可省掉 `--app-version` / `--build`：
+
+```sh
+nsh package --target windows -o dist
+```
+
+发布到 GitHub Release 的完整流程（含 `nsh update-manifest` 与 `gh release` 上传）见上方「发布与自动更新」及 `.github/workflows/release.yml`。
