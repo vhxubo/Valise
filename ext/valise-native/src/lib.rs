@@ -358,6 +358,14 @@ impl Valise {
         off(move || vcs::commit(&repo_kind, &repo_root, &message, &paths)).await
     }
 
+    /// 把本地提交推送到远端（仅 git；svn 提交即上传，调用会返回提示）。
+    pub async fn vcs_push(
+        repo_kind: String,
+        repo_root: String,
+    ) -> Result<ActionOutcome, String> {
+        off(move || vcs::push(&repo_kind, &repo_root)).await
+    }
+
     /// 按配置打开文件（winc / 系统默认程序），文件夹交给资源管理器。
     pub async fn open_path(path: String) -> Result<ActionOutcome, String> {
         off(move || {

@@ -40,6 +40,7 @@ export const GLYPH = {
   restart: "↻",
   collapsePanel: "⌄",
   commit: "✓",
+  push: "↥",
   stage: "+",
   unstage: "−",
   discard: "✕",

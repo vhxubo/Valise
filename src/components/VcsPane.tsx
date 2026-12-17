@@ -22,6 +22,7 @@ import {
   openInPowerShell,
   openPath,
   openVcsChange,
+  pushVcs,
   query,
   reveal,
   selectAllFolders,
@@ -49,6 +50,8 @@ import {
   vcsHistoryLimit,
   vcsHistoryViews,
   vcsLoading,
+  vcsPushBusy,
+  vcsPushRepos,
   vcsScopeReady,
   vcsSelected,
   vcsStatus,
@@ -1083,6 +1086,23 @@ export function VcsView() {
             tone="primary"
             class="shrink-0 rounded-full bg-primary/10 px-(--z-6) hover:bg-primary/15 active:bg-primary/20"
             onPress={() => query.set("")}
+          />
+        ) : null}
+        {vcsTab() === "worktree" && vcsPushRepos().length > 0 ? (
+          <IconButton
+            testID="vcs-push"
+            glyph={GLYPH.push}
+            label="推送"
+            tooltip={vcsPushBusy() ? "正在推送到远端…" : "把本地提交推送到远端（git push；无上游且有 origin 时自动设上游）"}
+            size={11}
+            tone="muted"
+            class={cls(
+              "size-(--z-20) rounded-(--z-4) border border-border bg-background hover:bg-accent active:bg-accent/70",
+              vcsPushBusy() ? "opacity-50" : "",
+            )}
+            onPress={() => {
+              if (!vcsPushBusy()) void pushVcs();
+            }}
           />
         ) : null}
         {vcsTab() === "worktree" && vcsStatus() ? (

@@ -195,7 +195,8 @@ test("变更模式：svn 工作区状态与 diff", async () => {
   expect(menuTexts).not.toContain("取消暂存");
   await app.keyboard.press("escape");
 
-  // 提交入口对 svn 可用：只默认勾选已纳入版本控制的 readme.txt。
+  // 提交入口对 svn 可用：只默认勾选已纳入版本控制的 readme.txt；svn 提交即上传，不显示推送按钮。
+  expect(app.shows("id:vcs-push")).toBe(false);
   await app.waitUntil(() => app.accessibility("id:vcs-commit")?.label === "提交(1)", { timeout: 8000 });
   expect(app.accessibility("id:vcs-check-extra.txt")?.disabled).toBe(true);
   expect(app.accessibility("id:vcs-check-extra.txt")?.checked).toBe("false");
@@ -217,6 +218,8 @@ test("变更模式：右键工作区入口、暂存 / 取消暂存刷新与丢�
   await bindAndScope(app, GIT_FIXTURE, "git-demo");
   await app.press("变更");
   await app.waitUntil(() => app.texts().join("\n").includes("3 个文件有修改"), { timeout: 20000 });
+  // git 仓库提供「推送」入口（不实际点击，避免访问夹具远端）。
+  expect(app.shows("id:vcs-push")).toBe(true);
   // 默认勾选全部可提交文件：app.txt / staged.txt / notes.txt 共 3 个。
   await app.waitUntil(() => app.accessibility("id:vcs-commit")?.label === "提交(3)", { timeout: 8000 });
   await app.waitUntil(() => app.texts().join("\n").includes("+line3"), { timeout: 15000 });

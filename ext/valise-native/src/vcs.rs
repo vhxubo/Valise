@@ -1522,6 +1522,88 @@ pub fn commit(
     Ok(if short.is_empty() { "HEAD".into() } else { short })
 }
 
+/// 运行 git 子进程并禁用终端凭据提示（图形环境下避免卡在不可见的 stdin 上）。
+fn run_git_quiet_env(args: &[String]) -> Result<Output, String> {
+    let mut cmd = std::process::Command::new("git");
+    cmd.args(args)
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .env("GIT_TERMINAL_PROMPT", "0");
+    sysproc::hide_console(&mut cmd);
+    cmd.output().map_err(|e| {
+        if e.kind() == std::io::ErrorKind::NotFound {
+            "未找到 git 命令（请确认已安装并在 PATH 中）".to_string()
+        } else {
+            format!("无法执行 git：{e}")
+        }
+    })
+}
+
+/// 把本地提交推送到远端（仅 git）。
+///
+/// * svn：`svn commit` 本身就会直接上传到中央仓库，没有单独的 push 步骤，返回明确提示。
+/// * git：优先 `git push` 推送到已配置的上游分支；当前分支没有上游时，若存在 `origin`
+///   远端则自动 `git push -u origin <branch>`。禁用终端凭据提示避免后台线程卡死。
+pub fn push(repo_kind: &str, repo_root: &str) -> Result<ActionOutcome, String> {
+    let kind = effective_kind(repo_kind, repo_root);
+    if kind == "svn" {
+        return Err("svn 提交会直接上传到远程仓库，无需单独推送。".into());
+    }
+    if !Path::new(repo_root).is_dir() {
+        return Err(format!("版本库目录不存在：{repo_root}"));
+    }
+    let up_args = git_args(
+        repo_root,
+        &[
+            s("rev-parse"),
+            s("--abbrev-ref"),
+            s("--symbolic-full-name"),
+            s("@{u}"),
+        ],
+    );
+    let up = run_cmd(None, "git", &up_args)?;
+    let mut rest = vec![s("push")];
+    let mut new_branch = String::new();
+    if !up.status.success() {
+        let cur_args = git_args(repo_root, &[s("rev-parse"), s("--abbrev-ref"), s("HEAD")]);
+        let cur = run_cmd(None, "git", &cur_args)?;
+        let branch = decode_console_bytes(&cur.stdout).trim().to_string();
+        if !cur.status.success() || branch.is_empty() || branch == "HEAD" {
+            return Err("当前不在任何分支上，无法推送。".into());
+        }
+        let rem_args = git_args(repo_root, &[s("remote")]);
+        let rem = run_cmd(None, "git", &rem_args)?;
+        let remotes = decode_console_bytes(&rem.stdout);
+        if !rem.status.success() || !remotes.lines().any(|l| l.trim() == "origin") {
+            return Err("当前分支没有配置上游分支，且仓库没有 origin 远端可以推送。".into());
+        }
+        rest.push(s("-u"));
+        rest.push(s("origin"));
+        rest.push(branch.clone());
+        new_branch = branch;
+    }
+    let args = git_args(repo_root, &rest);
+    let command = sysproc::preview("git", &args);
+    let out = run_git_quiet_env(&args)?;
+    if !out.status.success() {
+        return Err(format!("git push 失败：{}", failure_detail(&out)));
+    }
+    let detail = first_line(&out.stderr);
+    let message = if !new_branch.is_empty() {
+        format!("已推送并设置上游：origin/{new_branch}")
+    } else if detail.is_empty() {
+        "已推送".into()
+    } else {
+        format!("已推送：{detail}")
+    };
+    Ok(ActionOutcome {
+        ok: true,
+        message,
+        command,
+    })
+}
+
 // ---- 轻量 XML 解析（svn --xml 输出） ---------------------------------------
 
 fn xml_unescape(s: &str) -> String {
@@ -2346,6 +2428,94 @@ mod tests {
         assert!(id2.starts_with('r'), "{id2}");
         let st2 = worktree_status(&roots);
         assert!(!st2.changes.iter().any(|x| x.relative_path == "b.txt" || x.relative_path == "c.txt"));
+
+        let _ = fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn git_push_pushes_to_remote_and_svn_has_no_push() {
+        let base = std::env::temp_dir().join(format!(
+            "valise-vcs-push-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_millis())
+                .unwrap_or(0)
+        ));
+        let remote = base.join("remote.git");
+        let work = base.join("work");
+        let git = |cwd: &Path, args: &[&str]| -> bool {
+            std::process::Command::new("git")
+                .arg("-C")
+                .arg(cwd)
+                .args(["-c", "user.name=tester", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false"])
+                .args(args)
+                .output()
+                .map(|o| o.status.success())
+                .unwrap_or(false)
+        };
+        if fs::create_dir_all(&work).is_err()
+            || !std::process::Command::new("git")
+                .args(["init", "--bare", "-q"])
+                .arg(&remote)
+                .status()
+                .map(|s| s.success())
+                .unwrap_or(false)
+            || !std::process::Command::new("git")
+                .args(["init", "-q"])
+                .arg(&work)
+                .status()
+                .map(|s| s.success())
+                .unwrap_or(false)
+        {
+            eprintln!("跳过：本机没有可用的 git");
+            let _ = fs::remove_dir_all(&base);
+            return;
+        }
+        fs::write(work.join("a.txt"), "hello\n").unwrap();
+        assert!(git(&work, &["add", "."]));
+        assert!(git(&work, &["commit", "-qm", "first"]));
+        assert!(git(&work, &["remote", "add", "origin", &remote.to_string_lossy()]));
+
+        let root = work.to_string_lossy().to_string();
+        // svn 没有单独 push：明确提示
+        let err = push("svn", &root).unwrap_err();
+        assert!(err.contains("无需单独推送"), "{err}");
+
+        // 无上游分支时自动 push -u origin <branch>
+        let out = push("git", &root).unwrap();
+        assert!(out.ok && out.message.contains("已推送"), "{}", out.message);
+        let branch = std::process::Command::new("git")
+            .args(["-C", &root, "rev-parse", "--abbrev-ref", "HEAD"])
+            .output()
+            .unwrap();
+        let branch = String::from_utf8_lossy(&branch.stdout).trim().to_string();
+        let local = std::process::Command::new("git")
+            .args(["-C", &root, "rev-parse", "HEAD"])
+            .output()
+            .unwrap();
+        let remote_head = std::process::Command::new("git")
+            .args(["--git-dir", &remote.to_string_lossy(), "rev-parse", &format!("refs/heads/{branch}")])
+            .output()
+            .unwrap();
+        assert!(remote_head.status.success());
+        assert_eq!(
+            String::from_utf8_lossy(&local.stdout).trim(),
+            String::from_utf8_lossy(&remote_head.stdout).trim()
+        );
+        // 再次推送（已有上游且无新提交）也应成功
+        let again = push("git", &root).unwrap();
+        assert!(again.ok, "{}", again.message);
+
+        // 没有上游且没有 origin 远端时报错
+        let orphan = base.join("orphan");
+        fs::create_dir_all(&orphan).unwrap();
+        assert!(std::process::Command::new("git").args(["init", "-q"]).arg(&orphan).status().unwrap().success());
+        fs::write(orphan.join("x.txt"), "x\n").unwrap();
+        assert!(git(&orphan, &["add", "."]));
+        assert!(git(&orphan, &["commit", "-qm", "x"]));
+        let err = push("git", &orphan.to_string_lossy()).unwrap_err();
+        assert!(err.contains("origin"), "{err}");
 
         let _ = fs::remove_dir_all(&base);
     }

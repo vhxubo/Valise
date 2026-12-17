@@ -2540,6 +2540,40 @@ export function setVcsCommitRepoSelected(repo: CommitRepoGroup, checked: boolean
   vcsCommitSelection.set(checked ? [...rest, ...keys] : rest);
 }
 
+/** 推送进行中（按钮禁用 / 提示）。 */
+export const vcsPushBusy = signal(false);
+
+/** 当前范围可推送的 git 仓库（svn 提交即上传，不需要单独推送）。 */
+export const vcsPushRepos = computed<VcsRepoInfo[]>(() => {
+  if (vcsTab() !== "worktree") return [];
+  return (vcsStatus()?.repos ?? []).filter((r) => String(r.kind || "").toLowerCase() === "git");
+});
+
+/** 推送当前范围内的 git 仓库：有上游走 `git push`，无上游且有 origin 时自动 `push -u origin <branch>`。 */
+export async function pushVcs() {
+  if (vcsPushBusy()) return;
+  const repos = vcsPushRepos();
+  if (repos.length === 0) {
+    toast("当前范围没有可推送的 git 仓库", "error");
+    return;
+  }
+  vcsPushBusy.set(true);
+  try {
+    const msgs: string[] = [];
+    for (const repo of repos) {
+      const r = await Valise.vcsPush("git", repo.repoRoot);
+      msgs.push(
+        repos.length > 1 ? `${repo.rootName || fileNameOf(repo.repoRoot)}：${r.message}` : r.message,
+      );
+    }
+    toast(msgs.join("；"));
+  } catch (e) {
+    alert("推送失败", errText(e));
+  } finally {
+    vcsPushBusy.set(false);
+  }
+}
+
 /** 打开提交弹窗（先清空上一轮的说明草稿与错误）。 */
 export function openCommitDialog() {
   if (vcsTab() !== "worktree") return;
