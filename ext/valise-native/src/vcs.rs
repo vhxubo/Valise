@@ -1451,17 +1451,31 @@ pub fn commit(
         if abs_paths.is_empty() {
             return Err("请先选择要提交的文件。".into());
         }
+        // svn.exe 在 Windows 上可能按系统 ANSI 代码页解释命令行参数，中文 / 多行说明直接走
+        // `-m` 会因编码不匹配报 E125005（svn:log 不是 UTF-8）；改用 UTF-8 临时文件 + `-F`。
+        let msg_path = std::env::temp_dir().join(format!(
+            "valise-svn-msg-{}-{}.txt",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_nanos())
+                .unwrap_or(0)
+        ));
+        fs::write(&msg_path, msg.as_bytes())
+            .map_err(|e| format!("写入提交说明临时文件失败：{e}"))?;
         let mut rest = vec![
             s("commit"),
-            s("-m"),
-            msg.to_string(),
+            s("-F"),
+            msg_path.to_string_lossy().to_string(),
             s("--encoding"),
             s("UTF-8"),
             s("--"),
         ];
         rest.extend(abs_paths);
         let args = svn_args(&rest);
-        let out = run_cmd(Some(repo_root), "svn", &args)?;
+        let res = run_cmd(Some(repo_root), "svn", &args);
+        let _ = fs::remove_file(&msg_path);
+        let out = res?;
         if !out.status.success() {
             return Err(format!("svn commit 失败：{}", failure_detail(&out)));
         }
@@ -2301,8 +2315,9 @@ mod tests {
         // 未纳入版本控制的文件不能直接提交
         assert!(commit("svn", &root, "u", &[u.clone()]).is_err());
 
-        // 只提交 a.txt：返回 r<修订号>，b.txt / c.txt 仍留在工作区未提交
-        let id = commit("svn", &root, "only a\n\ndetail", &[a.clone()]).unwrap();
+        // 只提交 a.txt：返回 r<修订号>，b.txt / c.txt 仍留在工作区未提交；
+        // 提交说明含中文与多行正文，验证不会因 Windows 命令行编码触发 E125005。
+        let id = commit("svn", &root, "只提交 a.txt\n\n中文说明 detail", &[a.clone()]).unwrap();
         assert!(id.starts_with('r') && id[1..].chars().all(|c| c.is_ascii_digit()), "{id}");
         let st = worktree_status(&roots);
         let rem: Vec<(&str, &str)> = st
@@ -2315,7 +2330,8 @@ mod tests {
         assert!(rem.contains(&("c.txt", "A")), "{rem:?}");
 
         let hist = history(&roots, 10);
-        assert!(hist.commits[0].message.starts_with("only a"), "{:?}", hist.commits[0].message);
+        assert!(hist.commits[0].message.starts_with("只提交 a.txt"), "{:?}", hist.commits[0].message);
+        assert!(hist.commits[0].message.contains("中文说明"), "{:?}", hist.commits[0].message);
         assert!(hist.commits[0].message.contains("detail"), "{:?}", hist.commits[0].message);
         let names: Vec<&str> = hist.commits[0]
             .files
