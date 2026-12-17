@@ -1,55 +1,249 @@
-//! 右键「发送到 Agent」：把选中的文件 / 文件夹作为附件块加入桌面 Agent 的新任务输入框，
-//! 由用户继续输入指示词，不自动发送。
+//! 右键「发送到 Agent」：把选中的文件 / 文件夹交给本机任意可用 Agent。
 //!
-//! 当前接入（按优先级）：
-//! * WorkBuddy（`workbuddy://`）
-//! * WorkBuddy AI（`workbuddy-ai://`）
-//!
-//! 两者共用同一套任务深链：
-//! `{scheme}://task?action=start&promptContentBlocks=<JSON>&cwd=<目录>`
-//! 其中 `promptContentBlocks` 是 `resource_link` 内容块数组（`mentionType` 为 `file` / `folder`），
-//! 渲染端会调用 `conversations.prepareInput` 把它们放进新会话输入框；`cwd` 预填工作目录。
+//! 三类调用方式：
+//! * 桌面端任务深链（`protocol`）：WorkBuddy（`workbuddy://`）与 WorkBuddy AI（`workbuddy-ai://`），
+//!   共用 `{scheme}://task?action=start&promptContentBlocks=<JSON>&cwd=<目录>`，
+//!   `promptContentBlocks` 是 `resource_link` 内容块数组（`mentionType` 为 `file` / `folder`），
+//!   渲染端调用 `conversations.prepareInput` 放进新会话输入框，等用户输入指示词；
+//! * 命令行 Agent（`cli`）：全局探测本机 PATH、npm / pnpm / bun / scoop / cargo / winget /
+//!   Python Scripts / `%LOCALAPPDATA%\Programs` 等位置里的常见 Agent CLI，在底部内置终端里
+//!   以公共工作目录直接启动，并把选中路径作为初始提示（`{prompt}`）或文件参数（`{paths}`）传入；
+//! * 自定义 Agent（`custom`）：配置里可添加任意 `cli` 命令模板或 `url` 深链模板。
 
+use std::env;
+use std::fs;
 use std::path::{Component, Path, PathBuf};
 
 use serde_json::{json, Value};
 
+use crate::config;
 use crate::model::*;
+use crate::node_runtime;
 use crate::paths;
 use crate::shell;
 use crate::sysproc;
+use crate::terminal;
 
 /// 一次最多加入多少项（与 WorkBuddy 渲染端 `promptContentBlocks` 的上限一致）。
 pub const MAX_ATTACHMENTS: usize = 50;
 /// 深链长度保护：Windows 协议拉起最终走命令行，过长会被截断。
 const MAX_URL_LEN: usize = 12_000;
+/// 自定义 Agent 在列表 / 调用时使用的 id 前缀，避免与内置 id 冲突。
+const CUSTOM_PREFIX: &str = "custom:";
 
-/// 内置 Agent 定义。顺序即右键子菜单顺序（WorkBuddy → WorkBuddy AI）。
+/// 内置 Agent 的调用定义。
+enum LaunchDef {
+    /// 桌面端任务深链。
+    Protocol {
+        scheme: &'static str,
+        /// `%LOCALAPPDATA%\Programs` 下的默认安装目录名。
+        install_dir: &'static str,
+        /// 安装目录里的启动器 exe。
+        exe_name: &'static str,
+    },
+    /// 命令行 Agent（在底部终端启动）。
+    Cli {
+        /// 可执行文件名（按顺序探测，支持别名）。
+        commands: &'static [&'static str],
+        /// 参数模板：`{prompt}` 单条初始提示、`{paths}` 展开成多个路径参数、`{cwd}` 工作目录。
+        args: &'static [&'static str],
+        /// 未检测到时的安装提示。
+        hint: &'static str,
+    },
+}
+
 struct AgentDef {
     id: &'static str,
     name: &'static str,
-    scheme: &'static str,
-    /// `%LOCALAPPDATA%\Programs` 下的默认安装目录名。
-    install_dir: &'static str,
-    /// 安装目录里的启动器 exe。
-    exe_name: &'static str,
+    launch: LaunchDef,
 }
 
+const fn cli(
+    id: &'static str,
+    name: &'static str,
+    commands: &'static [&'static str],
+    args: &'static [&'static str],
+    hint: &'static str,
+) -> AgentDef {
+    AgentDef {
+        id,
+        name,
+        launch: LaunchDef::Cli {
+            commands,
+            args,
+            hint,
+        },
+    }
+}
+
+/// 内置 Agent 目录。顺序即右键子菜单顺序：WorkBuddy → WorkBuddy AI → 已安装的命令行 Agent
+/// （未安装的排在后面，仅在设置里展示）。
 const BUILTIN_AGENTS: &[AgentDef] = &[
     AgentDef {
         id: "workbuddy",
         name: "WorkBuddy",
-        scheme: "workbuddy",
-        install_dir: "WorkBuddy",
-        exe_name: "WorkBuddy.exe",
+        launch: LaunchDef::Protocol {
+            scheme: "workbuddy",
+            install_dir: "WorkBuddy",
+            exe_name: "WorkBuddy.exe",
+        },
     },
     AgentDef {
         id: "workbuddy-ai",
         name: "WorkBuddy AI",
-        scheme: "workbuddy-ai",
-        install_dir: "WorkBuddyAI",
-        exe_name: "WorkBuddyAI.exe",
+        launch: LaunchDef::Protocol {
+            scheme: "workbuddy-ai",
+            install_dir: "WorkBuddyAI",
+            exe_name: "WorkBuddyAI.exe",
+        },
     },
+    cli(
+        "claude-code",
+        "Claude Code",
+        &["claude"],
+        &["{prompt}"],
+        "可运行 npm install -g @anthropic-ai/claude-code 安装",
+    ),
+    cli(
+        "codex",
+        "Codex",
+        &["codex"],
+        &["{prompt}"],
+        "可运行 npm install -g @openai/codex 安装",
+    ),
+    cli(
+        "gemini-cli",
+        "Gemini CLI",
+        &["gemini"],
+        &["-i", "{prompt}"],
+        "可运行 npm install -g @google/gemini-cli 安装",
+    ),
+    cli(
+        "qwen-code",
+        "Qwen Code",
+        &["qwen"],
+        &["-i", "{prompt}"],
+        "可运行 npm install -g @qwen-code/qwen-code 安装",
+    ),
+    cli(
+        "opencode",
+        "OpenCode",
+        &["opencode"],
+        &[],
+        "可运行 npm install -g opencode-ai 安装",
+    ),
+    cli(
+        "github-copilot",
+        "GitHub Copilot CLI",
+        &["copilot"],
+        &[],
+        "可运行 npm install -g @github/copilot 安装",
+    ),
+    cli(
+        "cursor-agent",
+        "Cursor Agent",
+        &["cursor-agent"],
+        &["{prompt}"],
+        "可安装 Cursor CLI（cursor-agent）后重试",
+    ),
+    cli(
+        "aider",
+        "Aider",
+        &["aider"],
+        &["{paths}"],
+        "可运行 pip install aider-chat 安装",
+    ),
+    cli(
+        "amp",
+        "Amp",
+        &["amp"],
+        &["{prompt}"],
+        "可运行 npm install -g @sourcegraph/amp 安装",
+    ),
+    cli(
+        "goose",
+        "Goose",
+        &["goose"],
+        &["session"],
+        "可安装 Goose CLI 后重试",
+    ),
+    cli(
+        "crush",
+        "Crush",
+        &["crush"],
+        &[],
+        "可运行 npm install -g @charmland/crush 安装",
+    ),
+    cli(
+        "cline",
+        "Cline",
+        &["cline"],
+        &[],
+        "可运行 npm install -g cline 安装",
+    ),
+    cli(
+        "droid",
+        "Factory Droid",
+        &["droid"],
+        &[],
+        "可安装 Factory Droid CLI 后重试",
+    ),
+    cli(
+        "kiro-cli",
+        "Kiro CLI",
+        &["kiro-cli"],
+        &["chat"],
+        "可安装 Kiro CLI 后重试",
+    ),
+    cli(
+        "iflow",
+        "iFlow CLI",
+        &["iflow"],
+        &["-i", "{prompt}"],
+        "可运行 npm install -g @iflow-ai/iflow-cli 安装",
+    ),
+    cli(
+        "kilocode",
+        "Kilo Code",
+        &["kilocode"],
+        &[],
+        "可运行 npm install -g @kilocode/cli 安装",
+    ),
+    cli(
+        "codebuff",
+        "Codebuff",
+        &["codebuff"],
+        &["{prompt}"],
+        "可运行 npm install -g codebuff 安装",
+    ),
+    cli(
+        "continue-cli",
+        "Continue CLI",
+        &["cn"],
+        &[],
+        "可运行 npm install -g @continuedev/cli 安装",
+    ),
+    cli(
+        "openhands",
+        "OpenHands",
+        &["openhands"],
+        &[],
+        "可安装 OpenHands CLI 后重试",
+    ),
+    cli(
+        "auggie",
+        "Auggie",
+        &["auggie"],
+        &["{prompt}"],
+        "可运行 npm install -g @augmentcode/auggie 安装",
+    ),
+    cli(
+        "plandex",
+        "Plandex",
+        &["plandex"],
+        &[],
+        "可安装 Plandex 后重试",
+    ),
 ];
 
 /// 一个待加入 Agent 的路径。
@@ -63,38 +257,204 @@ fn find_def(id: &str) -> Option<&'static AgentDef> {
     BUILTIN_AGENTS.iter().find(|a| a.id == id)
 }
 
-/// 列出内置 Agent（含本机是否可用）。
+/// 列出内置 Agent 与配置里的自定义 Agent（含本机是否可用）。
+///
+/// 顺序：WorkBuddy → WorkBuddy AI → 已安装的命令行 Agent → 未安装的命令行 Agent → 自定义 Agent。
 pub fn list() -> Vec<AgentInfo> {
-    BUILTIN_AGENTS.iter().map(info_for).collect()
+    let cfg = config::load().unwrap_or_default();
+    list_with(&cfg)
 }
 
-fn info_for(def: &AgentDef) -> AgentInfo {
-    let exe = installed_exe(def);
-    let registered = protocol_registered(def.scheme);
+fn list_with(cfg: &Config) -> Vec<AgentInfo> {
+    let detector = Detector::new();
+    let node_installs = node_runtime::find_node_installs();
+    let mut out: Vec<AgentInfo> = Vec::new();
+    let mut cli_installed: Vec<AgentInfo> = Vec::new();
+    let mut cli_missing: Vec<AgentInfo> = Vec::new();
+    for def in BUILTIN_AGENTS {
+        match &def.launch {
+            LaunchDef::Protocol {
+                scheme,
+                install_dir,
+                exe_name,
+            } => out.push(info_for_protocol(
+                def.id, def.name, scheme, install_dir, exe_name,
+            )),
+            LaunchDef::Cli { commands, hint, .. } => {
+                let info = info_for_cli(
+                    &detector,
+                    &node_installs,
+                    def.id,
+                    def.name,
+                    commands,
+                    hint,
+                );
+                if info.installed {
+                    cli_installed.push(info);
+                } else {
+                    cli_missing.push(info);
+                }
+            }
+        }
+    }
+    out.extend(cli_installed);
+    out.extend(cli_missing);
+    for c in &cfg.agents {
+        out.push(info_for_custom(&detector, &node_installs, c));
+    }
+    out
+}
+
+fn info_for_protocol(
+    id: &str,
+    name: &str,
+    scheme: &str,
+    install_dir: &str,
+    exe_name: &str,
+) -> AgentInfo {
+    let exe = installed_exe(install_dir, exe_name);
+    let registered = protocol_registered(scheme);
     let installed = exe.is_some() || registered;
     let detail = if let Some(path) = &exe {
         path.clone()
     } else if registered {
-        format!("已注册 {}:// 协议", def.scheme)
+        format!("已注册 {scheme}:// 协议")
     } else {
-        format!("未检测到 {} 桌面端", def.name)
+        format!("未检测到 {name} 桌面端")
     };
     AgentInfo {
-        id: def.id.into(),
-        name: def.name.into(),
-        scheme: def.scheme.into(),
+        id: id.into(),
+        name: name.into(),
+        kind: "protocol".into(),
+        scheme: scheme.into(),
+        command: String::new(),
         installed,
         detail,
+        custom: false,
+    }
+}
+
+fn info_for_cli(
+    detector: &Detector,
+    node_installs: &[node_runtime::NodeInstall],
+    id: &str,
+    name: &str,
+    commands: &[&str],
+    hint: &str,
+) -> AgentInfo {
+    let resolved = commands.iter().find_map(|c| detector.resolve(c));
+    let installed = resolved.is_some();
+    let mut command = resolved.clone().unwrap_or_default();
+    let detail = match &resolved {
+        Some(path) => {
+            let target = node_runtime::resolve_launch_with(path, node_installs);
+            command = target.program.clone();
+            if target.node_version.is_empty() {
+                target.program
+            } else {
+                format!("{} · Node {}", target.program, target.node_version)
+            }
+        }
+        None => format!("未检测到 {} 命令（{hint}）", commands.join(" / ")),
+    };
+    AgentInfo {
+        id: id.into(),
+        name: name.into(),
+        kind: "cli".into(),
+        scheme: String::new(),
+        command,
+        installed,
+        detail,
+        custom: false,
+    }
+}
+
+fn info_for_custom(
+    detector: &Detector,
+    node_installs: &[node_runtime::NodeInstall],
+    c: &CustomAgent,
+) -> AgentInfo {
+    let id = format!("{CUSTOM_PREFIX}{}", c.id);
+    let kind = normalize_kind(&c.kind);
+    if !c.enabled {
+        return AgentInfo {
+            id,
+            name: c.name.clone(),
+            kind: kind.into(),
+            scheme: String::new(),
+            command: c.command.clone(),
+            installed: false,
+            detail: "已停用".into(),
+            custom: true,
+        };
+    }
+    if kind == "url" {
+        let template = c.command.trim();
+        let scheme = template
+            .split("://")
+            .next()
+            .filter(|_| template.contains("://"))
+            .unwrap_or("")
+            .to_string();
+        return AgentInfo {
+            id,
+            name: c.name.clone(),
+            kind: "url".into(),
+            scheme: scheme.clone(),
+            command: template.to_string(),
+            installed: !template.is_empty(),
+            detail: if template.is_empty() {
+                "URL 模板为空".into()
+            } else if scheme.is_empty() {
+                "自定义 URL 模板".into()
+            } else {
+                format!("自定义 URL 模板（{scheme}://…）")
+            },
+            custom: true,
+        };
+    }
+    let resolved = detector.resolve(&c.command);
+    let installed = resolved.is_some();
+    let mut command = resolved.clone().unwrap_or_default();
+    let detail = match &resolved {
+        Some(path) => {
+            let target = node_runtime::resolve_launch_with(path, node_installs);
+            command = target.program.clone();
+            if target.node_version.is_empty() {
+                target.program
+            } else {
+                format!("{} · Node {}", target.program, target.node_version)
+            }
+        }
+        None => format!("未找到命令：{}", c.command),
+    };
+    AgentInfo {
+        id,
+        name: c.name.clone(),
+        kind: "cli".into(),
+        scheme: String::new(),
+        command,
+        installed,
+        detail,
+        custom: true,
+    }
+}
+
+fn normalize_kind(kind: &str) -> &'static str {
+    if kind.trim().eq_ignore_ascii_case("url") {
+        "url"
+    } else {
+        "cli"
     }
 }
 
 /// 默认安装目录下的启动器路径（存在才返回）。
-fn installed_exe(def: &AgentDef) -> Option<String> {
+fn installed_exe(install_dir: &str, exe_name: &str) -> Option<String> {
     let base = std::env::var_os("LOCALAPPDATA")?;
     let exe = PathBuf::from(base)
         .join("Programs")
-        .join(def.install_dir)
-        .join(def.exe_name);
+        .join(install_dir)
+        .join(exe_name);
     exe.is_file().then(|| exe.to_string_lossy().to_string())
 }
 
@@ -130,15 +490,168 @@ fn protocol_registered(_scheme: &str) -> bool {
     false
 }
 
-/// 把选中的文件 / 文件夹加入指定 Agent 的输入框，并等待用户输入指示词。
-pub fn send(agent_id: &str, raw_paths: &[String]) -> Result<ActionOutcome, String> {
-    let def = find_def(agent_id).ok_or_else(|| format!("未知的 Agent：{agent_id}"))?;
-    let info = info_for(def);
-    if !info.installed {
-        return Err(format!(
-            "未检测到 {}。请先安装 {} 桌面端并启动一次。",
-            def.name, def.name
-        ));
+/// 全局命令探测器：汇总 PATH 与常见全局安装目录，按 PATHEXT 解析可执行文件。
+struct Detector {
+    dirs: Vec<PathBuf>,
+    exts: Vec<String>,
+}
+
+impl Detector {
+    fn new() -> Self {
+        let mut dirs: Vec<PathBuf> = Vec::new();
+        if let Some(path) = env::var_os("PATH") {
+            for dir in env::split_paths(&path) {
+                push_dir(&mut dirs, dir);
+            }
+        }
+        if let Some(appdata) = env::var_os("APPDATA") {
+            let base = PathBuf::from(appdata);
+            push_dir(&mut dirs, base.join("npm"));
+            push_dir(&mut dirs, base.join("Yarn").join("bin"));
+            push_dir(&mut dirs, base.join("Python").join("Scripts"));
+            push_python_scripts(&mut dirs, &base.join("Python"));
+        }
+        if let Some(local) = env::var_os("LOCALAPPDATA") {
+            let base = PathBuf::from(local);
+            push_dir(&mut dirs, base.join("pnpm"));
+            push_dir(&mut dirs, base.join("Yarn").join("bin"));
+            push_dir(&mut dirs, base.join("Microsoft").join("WinGet").join("Links"));
+            push_dir(&mut dirs, base.join("Microsoft").join("WindowsApps"));
+            push_dir(&mut dirs, base.join("Programs").join("uv").join("bin"));
+            push_python_scripts(&mut dirs, &base.join("Programs").join("Python"));
+            // `%LOCALAPPDATA%\Programs` 下安装的桌面 / 命令行程序目录及其 bin 子目录。
+            if let Ok(entries) = fs::read_dir(base.join("Programs")) {
+                for entry in entries.flatten() {
+                    let dir = entry.path();
+                    if dir.is_dir() {
+                        push_dir(&mut dirs, dir.join("bin"));
+                        push_dir(&mut dirs, dir);
+                    }
+                }
+            }
+        }
+        if let Some(home) = env::var_os("USERPROFILE") {
+            let base = PathBuf::from(home);
+            push_dir(&mut dirs, base.join(".local").join("bin"));
+            push_dir(&mut dirs, base.join(".bun").join("bin"));
+            push_dir(&mut dirs, base.join(".cargo").join("bin"));
+            push_dir(&mut dirs, base.join("scoop").join("shims"));
+            push_dir(&mut dirs, base.join(".plandex").join("bin"));
+            push_dir(&mut dirs, base.join(".opencode").join("bin"));
+            push_dir(&mut dirs, base.join(".kiro").join("bin"));
+            push_dir(&mut dirs, base.join(".factory").join("bin"));
+        }
+        if let Some(pd) = env::var_os("ProgramData") {
+            push_dir(&mut dirs, PathBuf::from(pd).join("chocolatey").join("bin"));
+        }
+        // 各 Node 版本管理器里安装的全局 Agent（即使当前激活的 Node 版本没装）。
+        for dir in node_runtime::node_install_dirs() {
+            push_dir(&mut dirs, dir.join("bin"));
+            push_dir(&mut dirs, dir);
+        }
+        Detector {
+            dirs,
+            exts: path_exts(),
+        }
+    }
+
+    /// 解析命令：显式路径直接校验；裸命令按全局目录顺序 + PATHEXT 查找。
+    fn resolve(&self, command: &str) -> Option<String> {
+        let cmd = command.trim().trim_matches('"');
+        if cmd.is_empty() {
+            return None;
+        }
+        let path = Path::new(cmd);
+        if cmd.contains('\\') || cmd.contains('/') || cmd.contains(':') || path.is_absolute() {
+            return find_executable(path, &self.exts);
+        }
+        for dir in &self.dirs {
+            if let Some(found) = find_executable(&dir.join(cmd), &self.exts) {
+                return Some(found);
+            }
+        }
+        None
+    }
+}
+
+/// 解析一个命令名（供测试与外部复用）。
+#[cfg(test)]
+fn resolve_command(command: &str) -> Option<String> {
+    Detector::new().resolve(command)
+}
+
+fn push_dir(dirs: &mut Vec<PathBuf>, dir: PathBuf) {
+    if dir.as_os_str().is_empty() {
+        return;
+    }
+    let key = dir.to_string_lossy().to_ascii_lowercase();
+    if dirs
+        .iter()
+        .any(|d| d.to_string_lossy().to_ascii_lowercase() == key)
+    {
+        return;
+    }
+    dirs.push(dir);
+}
+
+/// 扫描 Python 安装目录下的 `Scripts`（pip / uv 安装的 `aider` 等命令行工具）。
+fn push_python_scripts(dirs: &mut Vec<PathBuf>, root: &Path) {
+    if let Ok(entries) = fs::read_dir(root) {
+        for entry in entries.flatten() {
+            let dir = entry.path();
+            if dir.is_dir() {
+                push_dir(dirs, dir.join("Scripts"));
+            }
+        }
+    }
+}
+
+fn path_exts() -> Vec<String> {
+    let mut exts: Vec<String> = Vec::new();
+    if let Ok(value) = env::var("PATHEXT") {
+        for part in value.split(';') {
+            let part = part.trim();
+            if !part.is_empty() && !exts.iter().any(|e| e.eq_ignore_ascii_case(part)) {
+                exts.push(part.to_string());
+            }
+        }
+    }
+    if exts.is_empty() {
+        exts = [".COM", ".EXE", ".BAT", ".CMD"]
+            .iter()
+            .map(|s| s.to_string())
+            .collect();
+    }
+    if !exts.iter().any(|e| e.eq_ignore_ascii_case(".PS1")) {
+        exts.push(".PS1".into());
+    }
+    exts
+}
+
+fn find_executable(base: &Path, exts: &[String]) -> Option<String> {
+    if base.extension().is_some() {
+        return base.is_file().then(|| base.to_string_lossy().to_string());
+    }
+    for ext in exts {
+        let mut name = base.as_os_str().to_os_string();
+        name.push(ext);
+        let candidate = PathBuf::from(name);
+        if candidate.is_file() {
+            return Some(candidate.to_string_lossy().to_string());
+        }
+    }
+    base.is_file().then(|| base.to_string_lossy().to_string())
+}
+
+/// 把选中的文件 / 文件夹交给指定 Agent：桌面端走深链，命令行 Agent 在底部终端启动。
+pub fn send(agent_id: &str, raw_paths: &[String]) -> Result<AgentLaunch, String> {
+    let cfg = config::load().unwrap_or_default();
+    let builtin = find_def(agent_id);
+    let custom = agent_id
+        .strip_prefix(CUSTOM_PREFIX)
+        .and_then(|id| cfg.agents.iter().find(|a| a.id == id));
+    if builtin.is_none() && custom.is_none() {
+        return Err(format!("未知的 Agent：{agent_id}"));
     }
     let cleaned = clean_paths(raw_paths)?;
     let items: Vec<AgentPath> = cleaned
@@ -148,50 +661,308 @@ pub fn send(agent_id: &str, raw_paths: &[String]) -> Result<ActionOutcome, Strin
             path,
         })
         .collect();
-    let url = build_task_url(def.scheme, &items);
-    if url.len() > MAX_URL_LEN {
-        return Err(format!(
-            "选中的项目过多或路径过长（深链 {} 字符），请减少选择后分批加入。",
-            url.len()
-        ));
+
+    if let Some(def) = builtin {
+        return match &def.launch {
+            LaunchDef::Protocol {
+                scheme,
+                install_dir,
+                exe_name,
+            } => {
+                let info = info_for_protocol(def.id, def.name, scheme, install_dir, exe_name);
+                if !info.installed {
+                    return Err(format!(
+                        "未检测到 {}。请先安装 {} 桌面端并启动一次。",
+                        def.name, def.name
+                    ));
+                }
+                let url = build_task_url(scheme, &items);
+                if url.len() > MAX_URL_LEN {
+                    return Err(format!(
+                        "选中的项目过多或路径过长（深链 {} 字符），请减少选择后分批加入。",
+                        url.len()
+                    ));
+                }
+                launch_protocol(def.name, scheme, install_dir, exe_name, &url)?;
+                let message = count_message(def.name, &items, "加入");
+                Ok(url_launch(url, message))
+            }
+            LaunchDef::Cli {
+                commands,
+                args,
+                hint,
+            } => {
+                let detector = Detector::new();
+                let raw_program = commands
+                    .iter()
+                    .find_map(|c| detector.resolve(c))
+                    .ok_or_else(|| format!("未检测到 {} 命令。{hint}", def.name))?;
+                let target = node_runtime::resolve_launch(&raw_program);
+                if !target.satisfied {
+                    return Err(format!(
+                        "{} 无法启动：{}。请安装或切换到满足要求的 Node 版本后重试。",
+                        def.name, target.note
+                    ));
+                }
+                let template: Vec<String> = args.iter().map(|s| s.to_string()).collect();
+                launch_cli(
+                    def.name,
+                    &target.program,
+                    &template,
+                    &items,
+                    target.path_prefix.as_deref(),
+                )
+            }
+        };
     }
-    launch(def, &url)?;
-    let count = items.len();
-    let message = if count == 1 {
-        format!(
-            "已把「{}」加入 {}，请输入指示词",
-            paths::name_of(&items[0].path),
-            def.name
-        )
-    } else {
-        format!("已把 {count} 项加入 {}，请输入指示词", def.name)
-    };
-    Ok(ActionOutcome {
-        ok: true,
-        message,
-        command: url,
-    })
+    send_custom(custom.expect("custom agent checked above"), &items)
 }
 
-fn launch(def: &AgentDef, url: &str) -> Result<(), String> {
+fn send_custom(c: &CustomAgent, items: &[AgentPath]) -> Result<AgentLaunch, String> {
+    if !c.enabled {
+        return Err(format!("{} 已停用。", c.name));
+    }
+    if normalize_kind(&c.kind) == "url" {
+        let url = build_custom_url(&c.command, items);
+        if url.trim().is_empty() {
+            return Err(format!("{} 的 URL 模板为空。", c.name));
+        }
+        if url.len() > MAX_URL_LEN {
+            return Err(format!(
+                "选中的项目过多或路径过长（URL {} 字符），请减少选择后分批加入。",
+                url.len()
+            ));
+        }
+        shell::open_url(&url).map_err(|e| format!("打开 {} 失败：{e}", c.name))?;
+        return Ok(url_launch(url, format!("已发送到 {}", c.name)));
+    }
+    let detector = Detector::new();
+    let raw_program = detector
+        .resolve(&c.command)
+        .ok_or_else(|| format!("未找到 {} 的命令：{}", c.name, c.command))?;
+    let target = node_runtime::resolve_launch(&raw_program);
+    if !target.satisfied {
+        return Err(format!(
+            "{} 无法启动：{}。请安装或切换到满足要求的 Node 版本后重试。",
+            c.name, target.note
+        ));
+    }
+    let template = split_template(&c.args);
+    launch_cli(
+        &c.name,
+        &target.program,
+        &template,
+        items,
+        target.path_prefix.as_deref(),
+    )
+}
+
+fn launch_protocol(
+    name: &str,
+    scheme: &str,
+    install_dir: &str,
+    exe_name: &str,
+    url: &str,
+) -> Result<(), String> {
     let mut first_err: Option<String> = None;
-    if protocol_registered(def.scheme) {
+    if protocol_registered(scheme) {
         match shell::open_url(url) {
             Ok(()) => return Ok(()),
             Err(err) => first_err = Some(err),
         }
     }
-    if let Some(exe) = installed_exe(def) {
+    if let Some(exe) = installed_exe(install_dir, exe_name) {
         sysproc::spawn_detached(&exe, &[url.to_string()])
-            .map_err(|e| format!("启动 {} 失败：{e}", def.name))?;
+            .map_err(|e| format!("启动 {name} 失败：{e}"))?;
         return Ok(());
     }
     Err(first_err.unwrap_or_else(|| {
-        format!(
-            "无法唤起 {}。请确认 {} 桌面端已安装并启动过一次。",
-            def.name, def.name
-        )
+        format!("无法唤起 {name}。请确认 {name} 桌面端已安装并启动过一次。")
     }))
+}
+
+fn url_launch(command: String, message: String) -> AgentLaunch {
+    AgentLaunch {
+        ok: true,
+        message,
+        command,
+        mode: "url".into(),
+        title: String::new(),
+        cwd: String::new(),
+        terminal_id: String::new(),
+        cols: 0,
+        rows: 0,
+        shell_name: String::new(),
+    }
+}
+
+fn count_message(name: &str, items: &[AgentPath], verb: &str) -> String {
+    if items.len() == 1 {
+        format!(
+            "已把「{}」{verb} {name}，请输入指示词",
+            paths::name_of(&items[0].path)
+        )
+    } else {
+        format!("已把 {} 项{verb} {name}，请输入指示词", items.len())
+    }
+}
+
+/// 命令行 Agent：在底部内置终端里以公共工作目录直接启动程序，并带上选中路径。
+fn launch_cli(
+    name: &str,
+    program: &str,
+    template: &[String],
+    items: &[AgentPath],
+    path_prefix: Option<&str>,
+) -> Result<AgentLaunch, String> {
+    let cwd = common_cwd(items).unwrap_or_else(|| {
+        let first = &items[0];
+        if first.is_dir {
+            first.path.clone()
+        } else {
+            paths::parent_of(&first.path)
+        }
+    });
+    let args = expand_args(template, items, &cwd);
+    let opened = terminal::open_program(&cwd, 120, 30, program, &args, name, path_prefix)?;
+    let count = items.len();
+    let message = if count == 1 {
+        format!(
+            "已在底部终端启动 {}（{}）",
+            name,
+            paths::name_of(&items[0].path)
+        )
+    } else {
+        format!("已在底部终端启动 {}（{count} 项）", name)
+    };
+    Ok(AgentLaunch {
+        ok: true,
+        message,
+        command: display_command(program, &args),
+        mode: "terminal".into(),
+        title: name.to_string(),
+        cwd: opened.cwd,
+        terminal_id: opened.id,
+        cols: opened.cols,
+        rows: opened.rows,
+        shell_name: opened.shell_name,
+    })
+}
+
+/// 把参数模板拆成 token：空白分隔，单 / 双引号内保留整体。
+fn split_template(template: &str) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    let mut cur = String::new();
+    let mut quote: Option<char> = None;
+    let mut chars = template.chars().peekable();
+    while let Some(ch) = chars.next() {
+        match quote {
+            Some(q) => {
+                if ch == q {
+                    quote = None;
+                } else if ch == '\\' && matches!(chars.peek(), Some('"') | Some('\'')) {
+                    cur.push(chars.next().unwrap_or(ch));
+                } else {
+                    cur.push(ch);
+                }
+            }
+            None => {
+                if ch == '"' || ch == '\'' {
+                    quote = Some(ch);
+                } else if ch.is_whitespace() {
+                    if !cur.is_empty() {
+                        out.push(std::mem::take(&mut cur));
+                    }
+                } else {
+                    cur.push(ch);
+                }
+            }
+        }
+    }
+    if !cur.is_empty() {
+        out.push(cur);
+    }
+    out
+}
+
+/// 初始提示：把选中路径包成一条单参数消息，避免多参数提示词被某些 CLI 当成多个位置参数。
+fn prompt_for(items: &[AgentPath]) -> String {
+    let quoted: Vec<String> = items
+        .iter()
+        .map(|i| format!("\"{}\"", i.path))
+        .collect();
+    format!("请查看以下文件：{}", quoted.join(" "))
+}
+
+/// 展开参数模板：`{paths}` 展开成多个路径参数；`{prompt}` / `{cwd}` 替换为对应文本。
+fn expand_args<S: AsRef<str>>(template: &[S], items: &[AgentPath], cwd: &str) -> Vec<String> {
+    let prompt = prompt_for(items);
+    let all_paths = items
+        .iter()
+        .map(|i| i.path.as_str())
+        .collect::<Vec<_>>()
+        .join(" ");
+    let mut out: Vec<String> = Vec::new();
+    for raw in template {
+        let token = raw.as_ref();
+        if token == "{paths}" {
+            out.extend(items.iter().map(|i| i.path.clone()));
+            continue;
+        }
+        if token == "{prompt}" {
+            out.push(prompt.clone());
+            continue;
+        }
+        if token.contains('{') {
+            let mut text = token.replace("{paths}", &all_paths);
+            text = text.replace("{prompt}", &prompt);
+            text = text.replace("{cwd}", cwd);
+            out.push(text);
+        } else {
+            out.push(token.to_string());
+        }
+    }
+    out
+}
+
+fn display_command(program: &str, args: &[String]) -> String {
+    let mut out = if program.contains(' ') {
+        format!("\"{program}\"")
+    } else {
+        program.to_string()
+    };
+    for arg in args {
+        out.push(' ');
+        if arg.is_empty() || arg.chars().any(|c| c.is_whitespace() || c == '"') {
+            out.push('"');
+            out.push_str(&arg.replace('"', "\\\""));
+            out.push('"');
+        } else {
+            out.push_str(arg);
+        }
+    }
+    out
+}
+
+/// 自定义 URL 模板：`{blocks}` 内容块 JSON（URL 编码）、`{cwd}`、`{paths}`（逗号分隔，逐项编码）、`{path}`。
+fn build_custom_url(template: &str, items: &[AgentPath]) -> String {
+    let blocks: Vec<Value> = items.iter().map(block_for).collect();
+    let blocks_json = serde_json::to_string(&blocks).unwrap_or_else(|_| "[]".into());
+    let cwd = common_cwd(items).unwrap_or_default();
+    let paths_encoded = items
+        .iter()
+        .map(|i| percent_encode(&i.path))
+        .collect::<Vec<_>>()
+        .join(",");
+    let first_path = items
+        .first()
+        .map(|i| percent_encode(&i.path))
+        .unwrap_or_default();
+    template
+        .replace("{blocks}", &percent_encode(&blocks_json))
+        .replace("{cwd}", &percent_encode(&cwd))
+        .replace("{paths}", &paths_encoded)
+        .replace("{path}", &first_path)
 }
 
 /// 去空白、去重（Windows 路径不区分大小写）、校验存在与数量上限。
@@ -553,20 +1324,198 @@ mod tests {
     }
 
     #[test]
-    fn builtin_agents_put_workbuddy_first() {
-        let list = list();
-        assert_eq!(list.len(), 2);
+    fn builtin_agents_put_workbuddy_first_and_cover_cli_agents() {
+        let list = list_with(&Config::default());
         assert_eq!(list[0].id, "workbuddy");
         assert_eq!(list[0].name, "WorkBuddy");
         assert_eq!(list[0].scheme, "workbuddy");
+        assert_eq!(list[0].kind, "protocol");
         assert_eq!(list[1].id, "workbuddy-ai");
         assert_eq!(list[1].name, "WorkBuddy AI");
         assert_eq!(list[1].scheme, "workbuddy-ai");
+        assert_eq!(list[1].kind, "protocol");
+        // 目录覆盖常见通用 Agent CLI（未安装也会列出，只是 installed=false）。
+        for id in ["claude-code", "codex", "gemini-cli", "opencode", "cursor-agent", "aider"] {
+            let item = list.iter().find(|a| a.id == id).unwrap_or_else(|| panic!("缺少 {id}"));
+            assert_eq!(item.kind, "cli", "{id}");
+        }
+        // 已安装的 CLI 排在未安装的之前（同组内保持目录顺序）。
+        let first_missing = list.iter().position(|a| a.kind == "cli" && !a.installed);
+        if let Some(idx) = first_missing {
+            assert!(
+                list[idx..]
+                    .iter()
+                    .all(|a| a.kind != "cli" || !a.installed),
+                "已安装项应排在未安装项之前"
+            );
+        }
+    }
+
+    #[test]
+    fn detector_resolves_commands_globally_and_handles_spaces() {
+        let base = std::env::temp_dir().join(format!(
+            "valise-agent-detect-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_nanos())
+                .unwrap_or(0)
+        ));
+        let bin = base.join("bin dir");
+        std::fs::create_dir_all(&bin).unwrap();
+        let cmd = bin.join("claude.cmd");
+        std::fs::write(&cmd, "@echo off\r\n").unwrap();
+        let detector = Detector {
+            dirs: vec![bin.clone()],
+            exts: vec![".EXE".into(), ".CMD".into()],
+        };
+        assert_eq!(
+            detector.resolve("claude").map(|p| p.to_lowercase()),
+            Some(cmd.to_string_lossy().to_string().to_lowercase())
+        );
+        assert!(detector.resolve("not-installed-agent").is_none());
+        // 显式带引号的完整路径也能解析（含空格目录）。
+        let quoted = format!("\"{}\"", cmd.to_string_lossy());
+        assert_eq!(
+            detector.resolve(&quoted).map(|p| p.to_lowercase()),
+            Some(cmd.to_string_lossy().to_string().to_lowercase())
+        );
+        let _ = std::fs::remove_dir_all(&base);
+        let _ = resolve_command("definitely-not-a-real-agent-command-valise");
+    }
+
+    #[test]
+    fn split_template_respects_quotes() {
+        assert_eq!(
+            split_template("--flag \"a b\" 'c d'"),
+            vec!["--flag", "a b", "c d"]
+        );
+        assert_eq!(split_template("  "), Vec::<String>::new());
+        assert_eq!(split_template("{prompt}"), vec!["{prompt}"]);
+    }
+
+    #[test]
+    fn expand_args_supports_prompt_paths_and_cwd() {
+        let items = vec![
+            AgentPath {
+                path: r"C:\work\demo\a.ts".into(),
+                is_dir: false,
+            },
+            AgentPath {
+                path: r"C:\work\demo\b c.ts".into(),
+                is_dir: false,
+            },
+        ];
+        let paths = expand_args(&["{paths}"], &items, r"C:\work\demo");
+        assert_eq!(paths, vec![r"C:\work\demo\a.ts", r"C:\work\demo\b c.ts"]);
+
+        let prompt = expand_args(&["-i", "{prompt}"], &items, r"C:\work\demo");
+        assert_eq!(prompt.len(), 2);
+        assert_eq!(prompt[0], "-i");
+        assert!(prompt[1].starts_with("请查看以下文件："));
+        assert!(prompt[1].contains(r#""C:\work\demo\a.ts""#));
+        assert!(prompt[1].contains(r#""C:\work\demo\b c.ts""#));
+
+        let cwd = expand_args(&["--cwd={cwd}"], &items, r"C:\work\demo");
+        assert_eq!(cwd, vec![r"--cwd=C:\work\demo"]);
+    }
+
+    #[test]
+    fn custom_agents_are_listed_with_kind_and_status() {
+        let mut cfg = Config::default();
+        cfg.agents.push(CustomAgent {
+            id: "mine".into(),
+            name: "My Agent".into(),
+            kind: "url".into(),
+            command: "myagent://new?blocks={blocks}&cwd={cwd}".into(),
+            args: String::new(),
+            enabled: true,
+        });
+        cfg.agents.push(CustomAgent {
+            id: "off".into(),
+            name: "Disabled".into(),
+            kind: "cli".into(),
+            command: "claude".into(),
+            args: "{prompt}".into(),
+            enabled: false,
+        });
+        let list = list_with(&cfg);
+        let mine = list.iter().find(|a| a.id == "custom:mine").expect("自定义 url agent");
+        assert_eq!(mine.kind, "url");
+        assert!(mine.custom);
+        assert!(mine.installed);
+        assert_eq!(mine.scheme, "myagent");
+        let off = list.iter().find(|a| a.id == "custom:off").expect("自定义 cli agent");
+        assert!(!off.installed);
+        assert_eq!(off.detail, "已停用");
+    }
+
+    #[test]
+    fn custom_url_template_replaces_blocks_and_cwd() {
+        let items = vec![AgentPath {
+            path: r"C:\work\demo\a.ts".into(),
+            is_dir: false,
+        }];
+        let url = build_custom_url(
+            "myagent://task?blocks={blocks}&cwd={cwd}&path={path}",
+            &items,
+        );
+        assert!(url.starts_with("myagent://task?blocks="), "{url}");
+        let blocks_raw = query_param(&url, "blocks").expect("blocks param");
+        let decoded = paths::percent_decode(&blocks_raw);
+        let blocks: Vec<Value> = serde_json::from_str(&decoded).expect("valid json");
+        assert_eq!(blocks.len(), 1);
+        assert_eq!(blocks[0]["name"], "a.ts");
+        let cwd = paths::percent_decode(&query_param(&url, "cwd").expect("cwd param"));
+        assert_eq!(cwd.to_lowercase(), r"c:\work\demo");
+        assert_eq!(
+            paths::percent_decode(&query_param(&url, "path").expect("path param")),
+            r"C:\work\demo\a.ts"
+        );
+    }
+
+    #[test]
+    fn send_custom_cli_launches_in_embedded_terminal() {
+        let base = std::env::temp_dir().join(format!(
+            "valise-agent-send-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_nanos())
+                .unwrap_or(0)
+        ));
+        std::fs::create_dir_all(&base).unwrap();
+        let shim = base.join("fake-agent.cmd");
+        std::fs::write(&shim, "@echo off\r\necho launched %~1\r\n").unwrap();
+        let file = base.join("a b.ts");
+        std::fs::write(&file, "x").unwrap();
+        let custom = CustomAgent {
+            id: "fake".into(),
+            name: "Fake Agent".into(),
+            kind: "cli".into(),
+            command: shim.to_string_lossy().to_string(),
+            args: "{paths}".into(),
+            enabled: true,
+        };
+        let items = vec![AgentPath {
+            path: file.to_string_lossy().to_string(),
+            is_dir: false,
+        }];
+        let launch = send_custom(&custom, &items).expect("启动自定义命令行 Agent");
+        assert_eq!(launch.mode, "terminal");
+        assert_eq!(launch.title, "Fake Agent");
+        assert!(launch.terminal_id.starts_with("ps-"), "{}", launch.terminal_id);
+        assert_eq!(launch.cwd.to_lowercase(), base.to_string_lossy().to_lowercase());
+        assert!(launch.command.contains("fake-agent.cmd"), "{}", launch.command);
+        let _ = terminal::close(&launch.terminal_id);
+        let _ = std::fs::remove_dir_all(&base);
     }
 
     #[test]
     fn rejects_unknown_agent_and_missing_paths() {
         let err = send("nope", &[]).unwrap_err();
+        assert!(err.contains("未知的 Agent"), "{err}");
+        let err = send("custom:missing", &[]).unwrap_err();
         assert!(err.contains("未知的 Agent"), "{err}");
         let err = send("workbuddy", &["   ".into()]).unwrap_err();
         // 未安装环境会先报未检测到；已安装环境会报没有要加入的项。

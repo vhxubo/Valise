@@ -202,20 +202,82 @@ impl Default for CustomMenu {
     }
 }
 
-/// 一个可接收选中文件 / 文件夹的桌面 Agent（右键「发送到 Agent」）。
+/// 一个可接收选中文件 / 文件夹的 Agent（右键「发送到 Agent」）。
 #[derive(Debug, Clone, Serialize, Deserialize, JsObject)]
 #[serde(rename_all = "camelCase")]
 pub struct AgentInfo {
-    /// 稳定 id：`workbuddy` / `workbuddy-ai`。
+    /// 稳定 id：内置为 `workbuddy` / `workbuddy-ai` / `claude-code` …；自定义为 `custom:<id>`。
     pub id: String,
     /// 菜单展示名。
     pub name: String,
-    /// 调起用的 URL 协议（`workbuddy` / `workbuddy-ai`）。
+    /// 调用方式：`protocol`（任务深链）/ `cli`（命令行 Agent，在底部终端启动）/ `url`（自定义 URL 模板）。
+    pub kind: String,
+    /// 调起用的 URL 协议（`workbuddy` / `workbuddy-ai`；cli 为空）。
     pub scheme: String,
-    /// 本机是否可用（协议已注册或安装目录存在）。
+    /// 解析到的可执行文件 / 命令（cli），其余为空。
+    pub command: String,
+    /// 本机是否可用（协议已注册 / 可执行文件找到 / 自定义模板有效）。
     pub installed: bool,
-    /// 状态说明（安装位置或未检测到安装的提示）。
+    /// 状态说明（安装位置、命令路径或未检测到的提示）。
     pub detail: String,
+    /// 是否来自配置里的自定义 Agent。
+    pub custom: bool,
+}
+
+/// 自定义 Agent：把选中文件 / 文件夹交给任意通用 Agent 调用。
+#[derive(Debug, Clone, Serialize, Deserialize, JsObject)]
+#[serde(rename_all = "camelCase", default)]
+pub struct CustomAgent {
+    /// 配置内唯一 id（列表里以 `custom:<id>` 暴露）。
+    pub id: String,
+    /// 菜单展示名。
+    pub name: String,
+    /// 调用方式：`cli`（在底部终端启动命令行 Agent）或 `url`（URL 模板交给系统协议打开）。
+    pub kind: String,
+    /// cli：可执行文件名或完整路径；url：URL 模板（支持 `{blocks}` `{cwd}` `{paths}` `{path}`）。
+    pub command: String,
+    /// cli 参数模板（支持 `{paths}` `{prompt}` `{cwd}`，按空白拆分，引号内保留整体）。
+    pub args: String,
+    /// 是否启用。
+    pub enabled: bool,
+}
+
+impl Default for CustomAgent {
+    fn default() -> Self {
+        CustomAgent {
+            id: String::new(),
+            name: String::new(),
+            kind: "cli".into(),
+            command: String::new(),
+            args: "{prompt}".into(),
+            enabled: true,
+        }
+    }
+}
+
+/// 「发送到 Agent」的执行结果：要么已唤起桌面端（`url`），要么已在底部终端启动会话（`terminal`）。
+#[derive(Debug, Clone, JsObject)]
+pub struct AgentLaunch {
+    /// 是否成功。
+    pub ok: bool,
+    /// 给用户看的说明。
+    pub message: String,
+    /// 实际执行的命令 / URL（展示用）。
+    pub command: String,
+    /// `url` 或 `terminal`。
+    pub mode: String,
+    /// 终端标签标题（terminal 模式）。
+    pub title: String,
+    /// 终端工作目录（terminal 模式）。
+    pub cwd: String,
+    /// 已创建的终端会话 id（terminal 模式非空）。
+    pub terminal_id: String,
+    /// 初始列数。
+    pub cols: u32,
+    /// 初始行数。
+    pub rows: u32,
+    /// 终端标签上的程序名（如 `Claude Code`）。
+    pub shell_name: String,
 }
 
 /// 应用配置，落盘在 `%LOCALAPPDATA%\Valise\config.json`。
@@ -232,6 +294,8 @@ pub struct Config {
     pub settings: Settings,
     /// 自定义右键菜单。
     pub menus: Vec<CustomMenu>,
+    /// 自定义 Agent（右键「发送到 Agent」里追加）。
+    pub agents: Vec<CustomAgent>,
 }
 
 impl Default for Config {
@@ -246,6 +310,7 @@ impl Default for Config {
             active_groups: vec!["default".into()],
             settings: Settings::default(),
             menus: default_menus(),
+            agents: Vec::new(),
         }
     }
 }

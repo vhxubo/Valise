@@ -120,6 +120,28 @@ pub fn refresh(cfg: &mut Config) {
     if cfg.active_groups.is_empty() {
         cfg.active_groups = ids;
     }
+    // 自定义 Agent：补齐 id、规范调用方式与展示名。
+    for a in &mut cfg.agents {
+        a.id = a.id.trim().to_string();
+        if a.id.is_empty() {
+            a.id = paths::new_id("a");
+        }
+        a.name = a.name.trim().to_string();
+        a.command = a.command.trim().to_string();
+        a.args = a.args.trim().to_string();
+        if a.name.is_empty() {
+            a.name = if a.command.is_empty() {
+                "未命名 Agent".into()
+            } else {
+                a.command.clone()
+            };
+        }
+        a.kind = if a.kind.trim().eq_ignore_ascii_case("url") {
+            "url".into()
+        } else {
+            "cli".into()
+        };
+    }
 }
 
 /// 绑定一批路径到指定分组（拖入 / 手动添加都走这里）。
@@ -489,6 +511,22 @@ pub fn save_menus(menus: Vec<CustomMenu>) -> Result<Config, String> {
             }
         }
         cfg.menus = menus;
+        Ok(())
+    })
+}
+
+/// 覆盖写入自定义 Agent 列表。
+pub fn save_agents(agents: Vec<CustomAgent>) -> Result<Config, String> {
+    mutate(|cfg| {
+        for a in &agents {
+            if a.name.trim().is_empty() {
+                return Err("Agent 名称不能为空".into());
+            }
+            if a.command.trim().is_empty() {
+                return Err(format!("Agent「{}」的命令 / URL 模板不能为空", a.name));
+            }
+        }
+        cfg.agents = agents;
         Ok(())
     })
 }

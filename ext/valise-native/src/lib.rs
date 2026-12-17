@@ -10,7 +10,8 @@
 //! * `vcs`     —— git / svn 的工作区状态、最近提交改动的文件列表与单文件 diff；
 //! * `shell`   —— PowerShell 打开 / 管理员提权 / 打开所在目录 / 复制路径；
 //! * `archive` —— 目录压缩为 zip（包内不套目录名）；
-//! * `agents`  —— 右键「发送到 Agent」：把选中文件 / 文件夹加入 WorkBuddy / WorkBuddy AI 的输入框；
+//! * `agents`  —— 右键「发送到 Agent」：全局探测本机桌面 / 命令行 Agent，并支持自定义 Agent；
+//! * `node_runtime` —— 命令行 Agent 的 Node 版本解析：定位兼容的 Node 运行时（mise / fnm / nvm / Volta …）；
 //! * `menu`    —— 自定义右键菜单的占位符替换与执行；
 //! * `sysproc` —— 子进程封装（隐藏控制台窗口、捕获输出）；
 //! * `tools`   —— `fd.exe` / `rg.exe` 的定位与版本探测；
@@ -26,6 +27,7 @@ mod archive;
 mod config;
 mod menu;
 mod model;
+mod node_runtime;
 mod paths;
 mod picker;
 mod preview;
@@ -497,16 +499,22 @@ impl Valise {
         off(move || terminal::close(&id)).await
     }
 
-    /// 列出右键「发送到 Agent」可用的桌面 Agent（WorkBuddy / WorkBuddy AI，含本机是否可用）。
+    /// 列出右键「发送到 Agent」可用的 Agent：WorkBuddy / WorkBuddy AI、全局探测到的命令行
+    /// Agent 以及配置里的自定义 Agent（含本机是否可用）。
     pub async fn list_agents() -> Result<Vec<AgentInfo>, String> {
         off(|| Ok(agents::list())).await
     }
 
-    /// 把选中的文件 / 文件夹加入指定 Agent 的新任务输入框，不自动发送，等用户输入指示词。
+    /// 覆盖写入自定义 Agent 列表。
+    pub async fn save_agents(agents: Vec<CustomAgent>) -> Result<Config, String> {
+        off(move || config::save_agents(agents)).await
+    }
+
+    /// 把选中的文件 / 文件夹交给指定 Agent：桌面端走深链，命令行 Agent 在底部终端启动。
     pub async fn send_to_agent(
         agent_id: String,
         paths: Vec<String>,
-    ) -> Result<ActionOutcome, String> {
+    ) -> Result<AgentLaunch, String> {
         off(move || agents::send(&agent_id, &paths)).await
     }
 

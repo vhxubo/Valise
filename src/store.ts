@@ -5,7 +5,9 @@ import { Valise } from "valise-native";
 import type {
   AddOutcome,
   AgentInfo,
+  AgentLaunch,
   Config,
+  CustomAgent,
   CustomMenu,
   DirEntry,
   FilePreview,
@@ -1982,6 +1984,27 @@ export async function saveMenus(menus: CustomMenu[]) {
   }
 }
 
+/** 重新探测全局 Agent（桌面协议 + 命令行 Agent + 自定义 Agent）。 */
+export async function refreshAgents() {
+  try {
+    agents.set(await Valise.listAgents());
+  } catch {
+    agents.set([]);
+  }
+}
+
+/** 保存自定义 Agent 列表并刷新探测结果。 */
+export async function saveAgents(list: CustomAgent[]) {
+  try {
+    applyConfig(await Valise.saveAgents(list));
+    await refreshAgents();
+    toast("Agent 已保存");
+    showSettings.set(false);
+  } catch (e) {
+    alert("保存 Agent 失败", errText(e));
+  }
+}
+
 // ---- 变更模式（git / svn） -------------------------------------------------
 
 // 并发请求的序号：快速切换页签 / 范围时丢弃过期结果，避免旧响应覆盖新列表或新 diff。
@@ -3000,17 +3023,20 @@ export async function zipDir(path: string) {
 }
 
 /**
- * 把选中的文件 / 文件夹加入桌面 Agent 的新任务输入框（不自动发送），
- * 等用户在 Agent 里输入指示词。
+ * 把选中的文件 / 文件夹交给指定 Agent：桌面端走深链，命令行 Agent 由后端在底部终端
+ * 创建会话（返回 `mode = "terminal"` 与 `terminalId`，由调用方挂成终端标签）。
  */
-export async function sendToAgent(agentId: string, paths: string[]) {
+export async function sendToAgent(
+  agentId: string,
+  paths: string[],
+): Promise<AgentLaunch | null> {
   const agent = agents().find((a) => a.id === agentId);
   const name = agent?.name || agentId;
   try {
-    const r = await Valise.sendToAgent(agentId, paths);
-    toast(r.message);
+    return await Valise.sendToAgent(agentId, paths);
   } catch (e) {
-    alert(`加入 ${name} 失败`, errText(e));
+    alert(`发送到 ${name} 失败`, errText(e));
+    return null;
   }
 }
 

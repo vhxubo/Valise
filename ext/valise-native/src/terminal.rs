@@ -9,7 +9,7 @@
 //! * 键盘输入由 TSX 翻译成终端字节序列，经输入管道原样送给 ConPTY。
 
 use std::collections::HashMap;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, LazyLock, Mutex, Weak};
 
@@ -17,6 +17,39 @@ use unicode_width::UnicodeWidthChar;
 use vte::{Params, Parser, Perform};
 
 use crate::model::*;
+
+/// 按 Windows 命令行规则给单个参数加引号（必要时转义引号前的反斜杠）。
+fn quote_win_arg(arg: &str) -> String {
+    if arg.is_empty() {
+        return "\"\"".into();
+    }
+    if !arg.chars().any(|c| c.is_whitespace() || c == '"') {
+        return arg.to_string();
+    }
+    let mut out = String::with_capacity(arg.len() + 2);
+    out.push('"');
+    let mut backslashes = 0usize;
+    for ch in arg.chars() {
+        match ch {
+            '\\' => {
+                backslashes += 1;
+                out.push('\\');
+            }
+            '"' => {
+                out.push_str(&"\\".repeat(backslashes + 1));
+                out.push('"');
+                backslashes = 0;
+            }
+            _ => {
+                backslashes = 0;
+                out.push(ch);
+            }
+        }
+    }
+    out.push_str(&"\\".repeat(backslashes));
+    out.push('"');
+    out
+}
 
 #[cfg(windows)]
 mod conpty {
@@ -50,13 +83,55 @@ mod conpty {
         OsStr::new(s).encode_wide().chain(std::iter::once(0)).collect()
     }
 
+    /// 把「当前进程环境 + 覆盖项」拼成 CreateProcessW 需要的 UTF-16 双空结尾环境块。
+    fn env_block(overrides: &[(String, String)]) -> Vec<u16> {
+        use std::collections::BTreeMap;
+
+        let mut map: BTreeMap<String, (String, String)> = BTreeMap::new();
+        for (k, v) in std::env::vars_os() {
+            let key = k.to_string_lossy().to_string();
+            let val = v.to_string_lossy().to_string();
+            map.insert(key.to_ascii_uppercase(), (key, val));
+        }
+        for (k, v) in overrides {
+            map.insert(k.to_ascii_uppercase(), (k.clone(), v.clone()));
+        }
+        let mut out: Vec<u16> = Vec::new();
+        for (_, (k, v)) in map {
+            out.extend(format!("{k}={v}").encode_utf16());
+            out.push(0);
+        }
+        out.push(0);
+        out
+    }
+
     pub fn spawn(
         cwd: &str,
         cols: usize,
         rows: usize,
         exe: &str,
         args: &[String],
+        env: Option<&[(String, String)]>,
     ) -> Result<Spawned, String> {
+        // 可执行文件加引号，参数按 Windows 规则逐个转义（路径含空格也能正确传入）。
+        let mut cmdline = format!("\"{exe}\"");
+        for arg in args {
+            cmdline.push(' ');
+            cmdline.push_str(&super::quote_win_arg(arg));
+        }
+        spawn_line(cwd, cols, rows, &cmdline, env)
+    }
+
+    /// 用完整命令行启动（`cmd /s /c` 这类需要自己控制引号语义的调用方使用）。
+    /// `env` 非空时用「当前环境 + 覆盖项」构造环境块传给子进程（例如前置 PATH 切换 Node 版本）。
+    pub fn spawn_line(
+        cwd: &str,
+        cols: usize,
+        rows: usize,
+        cmdline: &str,
+        env: Option<&[(String, String)]>,
+    ) -> Result<Spawned, String> {
+        let env_w = env.map(env_block);
         unsafe {
             let mut in_read: HANDLE = null_mut();
             let mut in_write: HANDLE = null_mut();
@@ -126,14 +201,16 @@ mod conpty {
             si.StartupInfo.hStdError = null_mut();
             si.lpAttributeList = attr_list;
 
-            // 可执行文件加引号，参数按原样拼接：调用方保证 exe 是探测到的绝对路径。
-            let mut cmdline = format!("\"{exe}\"");
-            for arg in args {
-                cmdline.push(' ');
-                cmdline.push_str(arg);
-            }
-            let mut cmd_w = wide(&cmdline);
+            let mut cmd_w = wide(cmdline);
             let cwd_w = wide(cwd);
+            let env_ptr = env_w
+                .as_ref()
+                .map(|b| b.as_ptr() as *const c_void)
+                .unwrap_or(null());
+            let mut flags = EXTENDED_STARTUPINFO_PRESENT;
+            if env_w.is_some() {
+                flags |= 0x0000_0400; // CREATE_UNICODE_ENVIRONMENT
+            }
 
             let mut pi: PROCESS_INFORMATION = std::mem::zeroed();
             let ok = CreateProcessW(
@@ -142,8 +219,8 @@ mod conpty {
                 null(),
                 null(),
                 0,
-                EXTENDED_STARTUPINFO_PRESENT,
-                null(),
+                flags,
+                env_ptr,
                 cwd_w.as_ptr(),
                 &si.StartupInfo,
                 &mut pi,
@@ -1099,49 +1176,162 @@ pub fn open(
     let cwd = resolve_cwd(cwd);
     let cols = clamp_cols(cols);
     let rows = clamp_rows(rows);
-    let id = format!("ps-{}", NEXT_ID.fetch_add(1, Ordering::Relaxed));
-
-    #[cfg(windows)]
-    let (session, output_read) = {
-        let spawned = conpty::spawn(&cwd, cols, rows, &shell.exe, &shell.args)?;
-        let session = Arc::new(Session {
-            pid: spawned.pid,
-            handles: Handles {
-                hpc: Mutex::new(Some(spawned.hpc)),
-                input: Mutex::new(Some(spawned.input_write)),
-                process: Mutex::new(Some(spawned.process)),
-                write_lock: Mutex::new(()),
-            },
-            state: Mutex::new(TerminalState {
-                emu: Emulator::new(cols, rows),
-                version: 1,
-                alive: true,
-            }),
-        });
-        (session, spawned.output_read)
-    };
-
-    #[cfg(not(windows))]
-    let _ = (cols, rows, shell);
-
-    #[cfg(not(windows))]
-    return Err("内置终端目前只支持 Windows。".into());
 
     #[cfg(windows)]
     {
-        SESSIONS
-            .lock()
-            .map_err(|_| "终端会话表不可用".to_string())?
-            .insert(id.clone(), session.clone());
-        spawn_reader(output_read, Arc::downgrade(&session));
-        Ok(TerminalOpen {
-            id,
-            cwd,
-            cols: cols as u32,
-            rows: rows as u32,
-            shell_name: shell.name.clone(),
-        })
+        let spawned = conpty::spawn(&cwd, cols, rows, &shell.exe, &shell.args, None)?;
+        register_session(cwd, cols, rows, shell.name.clone(), spawned)
     }
+
+    #[cfg(not(windows))]
+    {
+        let _ = (cwd, cols, rows, shell);
+        Err("内置终端目前只支持 Windows。".into())
+    }
+}
+
+/// 在 ConPTY 里直接运行一个程序（命令行 Agent）：工作目录为传入文件夹，程序退出后会话结束。
+/// `path_prefix` 非空时前置到子进程的 `PATH`（用于按 Agent 要求切换 Node 运行时，只影响本次会话）。
+pub fn open_program(
+    cwd: &str,
+    cols: u32,
+    rows: u32,
+    program: &str,
+    args: &[String],
+    label: &str,
+    path_prefix: Option<&str>,
+) -> Result<TerminalOpen, String> {
+    let cwd = resolve_cwd(cwd);
+    let cols = clamp_cols(cols);
+    let rows = clamp_rows(rows);
+
+    #[cfg(windows)]
+    {
+        let overrides: Vec<(String, String)> = match path_prefix {
+            Some(prefix) if !prefix.trim().is_empty() => {
+                let current = std::env::var("PATH")
+                    .or_else(|_| std::env::var("Path"))
+                    .unwrap_or_default();
+                let next = if current.trim().is_empty() {
+                    prefix.trim().to_string()
+                } else {
+                    format!("{};{}", prefix.trim(), current)
+                };
+                vec![("PATH".to_string(), next)]
+            }
+            _ => Vec::new(),
+        };
+        let env = if overrides.is_empty() {
+            None
+        } else {
+            Some(overrides.as_slice())
+        };
+        let spawned = spawn_program(&cwd, cols, rows, program, args, env)?;
+        register_session(cwd, cols, rows, label.to_string(), spawned)
+    }
+
+    #[cfg(not(windows))]
+    {
+        let _ = (cwd, cols, rows, program, args, label, path_prefix);
+        Err("内置终端目前只支持 Windows。".into())
+    }
+}
+
+/// `.cmd` / `.bat` 走 `cmd /d /s /c`，`.ps1` 走 Windows PowerShell，其余直接创建进程。
+#[cfg(windows)]
+fn spawn_program(
+    cwd: &str,
+    cols: usize,
+    rows: usize,
+    program: &str,
+    args: &[String],
+    env: Option<&[(String, String)]>,
+) -> Result<conpty::Spawned, String> {
+    let ext = Path::new(program)
+        .extension()
+        .map(|e| e.to_string_lossy().to_ascii_lowercase())
+        .unwrap_or_default();
+    match ext.as_str() {
+        "cmd" | "bat" => {
+            let comspec = std::env::var("SystemRoot")
+                .ok()
+                .map(|r| PathBuf::from(r).join("System32").join("cmd.exe"))
+                .filter(|p| p.is_file())
+                .map(|p| p.to_string_lossy().to_string())
+                .unwrap_or_else(|| "cmd.exe".into());
+            let mut raw = format!("\"{program}\"");
+            for arg in args {
+                raw.push(' ');
+                raw.push_str(&quote_win_arg(arg));
+            }
+            // `cmd /s /c` 会把最外层引号剥掉：再包一层引号才能把整串当成命令解析。
+            let line = format!("\"{comspec}\" /d /s /c \"{raw}\"");
+            conpty::spawn_line(cwd, cols, rows, &line, env)
+        }
+        "ps1" => {
+            let powershell = std::env::var("SystemRoot")
+                .ok()
+                .map(|r| {
+                    PathBuf::from(r)
+                        .join("System32")
+                        .join("WindowsPowerShell")
+                        .join("v1.0")
+                        .join("powershell.exe")
+                })
+                .filter(|p| p.is_file())
+                .map(|p| p.to_string_lossy().to_string())
+                .unwrap_or_else(|| "powershell.exe".into());
+            let mut full = vec![
+                "-NoLogo".to_string(),
+                "-NoProfile".to_string(),
+                "-ExecutionPolicy".to_string(),
+                "Bypass".to_string(),
+                "-File".to_string(),
+                program.to_string(),
+            ];
+            full.extend(args.iter().cloned());
+            conpty::spawn(cwd, cols, rows, &powershell, &full, env)
+        }
+        _ => conpty::spawn(cwd, cols, rows, program, args, env),
+    }
+}
+
+#[cfg(windows)]
+fn register_session(
+    cwd: String,
+    cols: usize,
+    rows: usize,
+    shell_name: String,
+    spawned: conpty::Spawned,
+) -> Result<TerminalOpen, String> {
+    let id = format!("ps-{}", NEXT_ID.fetch_add(1, Ordering::Relaxed));
+    let output_read = spawned.output_read;
+    let session = Arc::new(Session {
+        pid: spawned.pid,
+        handles: Handles {
+            hpc: Mutex::new(Some(spawned.hpc)),
+            input: Mutex::new(Some(spawned.input_write)),
+            process: Mutex::new(Some(spawned.process)),
+            write_lock: Mutex::new(()),
+        },
+        state: Mutex::new(TerminalState {
+            emu: Emulator::new(cols, rows),
+            version: 1,
+            alive: true,
+        }),
+    });
+    SESSIONS
+        .lock()
+        .map_err(|_| "终端会话表不可用".to_string())?
+        .insert(id.clone(), session.clone());
+    spawn_reader(output_read, Arc::downgrade(&session));
+    Ok(TerminalOpen {
+        id,
+        cwd,
+        cols: cols as u32,
+        rows: rows as u32,
+        shell_name,
+    })
 }
 
 #[cfg(windows)]
@@ -1436,5 +1626,104 @@ mod tests {
         resize(&id, 100, 30).unwrap();
         close(&id).unwrap();
         assert!(read(&id, 0).is_err());
+    }
+
+    #[test]
+    fn open_program_runs_cmd_shim_with_spaced_args() {
+        let base = std::env::temp_dir().join(format!(
+            "valise-agent-term-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_nanos())
+                .unwrap_or(0)
+        ));
+        let bin = base.join("bin dir");
+        std::fs::create_dir_all(&bin).unwrap();
+        let shim = bin.join("fake agent.cmd");
+        std::fs::write(&shim, "@echo off\r\necho shim-ok %~1\r\n").unwrap();
+
+        let opened = match open_program(
+            &base.to_string_lossy(),
+            80,
+            24,
+            &shim.to_string_lossy(),
+            &[r"C:\a b\x.ts".into()],
+            "Fake Agent",
+            None,
+        ) {
+            Ok(o) => o,
+            Err(e) => panic!("无法在终端启动程序：{e}"),
+        };
+        assert_eq!(opened.shell_name, "Fake Agent");
+        let id = opened.id.clone();
+        let mut collected = String::new();
+        let mut since = 0u64;
+        let mut ok = false;
+        for _ in 0..100 {
+            std::thread::sleep(std::time::Duration::from_millis(80));
+            let snap = read(&id, since).unwrap();
+            if snap.version != since {
+                since = snap.version;
+                collected = snap
+                    .lines
+                    .iter()
+                    .map(line_text)
+                    .collect::<Vec<_>>()
+                    .join("\n");
+            }
+            if collected.contains("shim-ok") && collected.contains(r"C:\a b\x.ts") {
+                ok = true;
+                break;
+            }
+        }
+        assert!(ok, "agent shim output was: {collected:?}");
+        close(&id).unwrap();
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn open_program_prepends_path_for_child_process() {
+        let base = std::env::temp_dir().join(format!(
+            "valise-agent-env-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_nanos())
+                .unwrap_or(0)
+        ));
+        std::fs::create_dir_all(&base).unwrap();
+        let shim = base.join("dump-path.cmd");
+        std::fs::write(&shim, "@echo off\r\necho %PATH% > \"%~dp0out.txt\"\r\n").unwrap();
+        let out_file = base.join("out.txt");
+
+        let opened = match open_program(
+            &base.to_string_lossy(),
+            80,
+            24,
+            &shim.to_string_lossy(),
+            &[],
+            "Path Test",
+            Some(r"C:\valise-fake-node-dir"),
+        ) {
+            Ok(o) => o,
+            Err(e) => panic!("无法在终端启动程序：{e}"),
+        };
+        let id = opened.id.clone();
+        let mut ok = false;
+        let mut last = String::new();
+        for _ in 0..100 {
+            std::thread::sleep(std::time::Duration::from_millis(50));
+            if let Ok(bytes) = std::fs::read(&out_file) {
+                last = String::from_utf8_lossy(&bytes).to_string();
+                if last.to_lowercase().starts_with(r"c:\valise-fake-node-dir;") {
+                    ok = true;
+                    break;
+                }
+            }
+        }
+        close(&id).unwrap();
+        let _ = std::fs::remove_dir_all(&base);
+        assert!(ok, "child PATH was: {:?}", &last[..last.len().min(120)]);
     }
 }

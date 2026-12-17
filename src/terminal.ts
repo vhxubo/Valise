@@ -2,7 +2,7 @@
 
 import { Storage, computed, signal } from "nsh";
 import { Valise } from "valise-native";
-import type { TerminalLine } from "valise-native";
+import type { AgentLaunch, TerminalLine } from "valise-native";
 
 import { errText, fileNameOf, parentPath } from "./ui";
 import { refreshCurrentList, scheduleListRefresh } from "./store";
@@ -37,6 +37,8 @@ export interface PsTab {
   version: number;
   /** 启动 / 通信失败时的提示。 */
   error: string;
+  /** 是否是「发送到 Agent」直接启动的命令行 Agent 会话（不参与文件夹终端复用）。 */
+  agent?: boolean;
 }
 
 export const PS_MIN_HEIGHT = 160;
@@ -151,7 +153,7 @@ export function openFolderTerminal(folderPath: string, folderName?: string): str
   const path = folderPath.trim();
   if (!path) return null;
   const key = path.toLowerCase();
-  const existing = psTabs().find((t) => t.folderPath.toLowerCase() === key);
+  const existing = psTabs().find((t) => !t.agent && t.folderPath.toLowerCase() === key);
   if (existing) {
     psActiveId.set(existing.id);
     psPanelOpen.set(true);
@@ -182,6 +184,41 @@ export function openFolderTerminal(folderPath: string, folderName?: string): str
   psActiveId.set(id);
   psPanelOpen.set(true);
   void connectPsTab(id, path);
+  return id;
+}
+
+/**
+ * 把后端已创建的命令行 Agent 会话（ConPTY 里直接运行 Agent 程序）挂成一个底部终端标签，
+ * 并切到前台展开面板。会话已就绪，无需再次调用 terminalOpen。
+ */
+export function openAgentTerminal(launch: AgentLaunch): string {
+  const id = `ps-${++psIdSeq}`;
+  const cwd = launch.cwd || "";
+  const folderName = fileNameOf(cwd) || cwd;
+  const title = launch.title || folderName || "Agent";
+  const tab: PsTab = {
+    id,
+    folderPath: cwd,
+    folderName,
+    title,
+    sessionId: launch.terminalId,
+    shell: launch.shellName || title,
+    ready: true,
+    alive: true,
+    cols: launch.cols > 0 ? launch.cols : 120,
+    rows: launch.rows > 0 ? launch.rows : 30,
+    lines: [],
+    cursorX: 0,
+    cursorY: 0,
+    cursorChar: 0,
+    cursorVisible: true,
+    version: 0,
+    error: "",
+    agent: true,
+  };
+  psTabs.set([...psTabs(), tab]);
+  psActiveId.set(id);
+  psPanelOpen.set(true);
   return id;
 }
 

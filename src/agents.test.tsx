@@ -21,6 +21,24 @@ test("文件夹右键菜单提供发送到 Agent 子菜单，优先 WorkBuddy �
   expect(joined.indexOf("WorkBuddy")).toBeLessThan(joined.indexOf("WorkBuddy AI"));
 });
 
+test("设置面板展示全局 Agent 识别结果并支持新增自定义 Agent", async () => {
+  const app = await boot();
+  await app.press("设置");
+  await app.press("id:settings-tab-agents");
+  await app.waitUntil(() => app.texts().join("\n").includes("本机识别结果"), { timeout: 8000 });
+  const texts = app.texts().join("\n");
+  expect(texts).toContain("WorkBuddy");
+  expect(texts).toContain("Claude Code");
+  expect(texts).toContain("Codex");
+  expect(texts).toContain("自定义 Agent");
+
+  // 新增自定义 Agent 只改本地表单状态，点取消不写入持久配置。
+  await app.press("id:settings-add-agent");
+  await app.waitUntil(() => app.texts().join("\n").includes("参数模板"), { timeout: 8000 });
+  expect(app.texts().join("\n")).toContain("新 Agent");
+  await app.press("取消");
+});
+
 test("搜索结果行右键菜单同样提供发送到 Agent", async () => {
   const app = await boot();
   await ensureExtBound(app);

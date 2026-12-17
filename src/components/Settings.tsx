@@ -1,11 +1,20 @@
-/** 设置面板：工具路径、终端 shell、搜索参数、管理员后缀白名单、自定义右键菜单。 */
+/** 设置面板：工具路径、终端 shell、搜索参数、管理员后缀白名单、自定义右键菜单与 Agent。 */
 
 import { Scroll, Text, View, signal } from "nsh";
 import { Button, Dialog, Input } from "nsh/base";
 import { promptForUpdate } from "nsh/updater";
-import type { CustomMenu, Settings } from "valise-native";
+import type { CustomAgent, CustomMenu, Settings } from "valise-native";
 
-import { config, saveMenus, saveSettings, showSettings, tools } from "../store";
+import {
+  agents,
+  config,
+  refreshAgents,
+  saveAgents,
+  saveMenus,
+  saveSettings,
+  showSettings,
+  tools,
+} from "../store";
 import { CENTER_LAYER_STYLE, cls, shortPath } from "../ui";
 import { tip } from "../tip";
 
@@ -106,7 +115,7 @@ function StatusLine(props: { ok: boolean; text: string }) {
 export function SettingsPanel() {
   const cfg = config()!;
   const s: Settings = cfg.settings;
-  const tab = signal<"search" | "terminal" | "admin" | "menus">("search");
+  const tab = signal<"search" | "terminal" | "admin" | "menus" | "agents">("search");
 
   const fdPath = signal(s.fdPath);
   const rgPath = signal(s.rgPath);
@@ -128,6 +137,7 @@ export function SettingsPanel() {
 
   const menus = signal<CustomMenu[]>([...cfg.menus]);
   const editing = signal<string | null>(null);
+  const customAgents = signal<CustomAgent[]>([...cfg.agents]);
 
   const close = () => showSettings.set(false);
 
@@ -182,6 +192,31 @@ export function SettingsPanel() {
     if (editing() === id) editing.set(null);
   };
 
+  const patchAgent = (id: string, patch: Partial<CustomAgent>) => {
+    customAgents.set(customAgents().map((a) => (a.id === id ? { ...a, ...patch } : a)));
+  };
+
+  const addAgent = () => {
+    const id = `a${Date.now().toString(36)}`;
+    customAgents.set([
+      ...customAgents(),
+      {
+        id,
+        name: "新 Agent",
+        kind: "cli",
+        command: "",
+        args: "{prompt}",
+        enabled: true,
+      },
+    ]);
+  };
+
+  const removeAgent = (id: string) => {
+    customAgents.set(customAgents().filter((a) => a.id !== id));
+  };
+
+  const saveAllAgents = () => saveAgents(customAgents());
+
   return (
     <Dialog open backdropClass="bg-scrim" style={CENTER_LAYER_STYLE} onOpenChange={(e) => !e.open && close()}>
       <View class={CARD}>
@@ -196,8 +231,9 @@ export function SettingsPanel() {
           <View class="flex-row items-center gap-0.5 rounded-md bg-muted p-0.5">
             <Tab active={tab() === "search"} label="搜索" onPress={() => tab.set("search")} />
             <Tab testID="settings-tab-terminal" active={tab() === "terminal"} label="终端" onPress={() => tab.set("terminal")} />
-            <Tab active={tab() === "admin"} label="管理员" onPress={() => tab.set("admin")} />
-            <Tab active={tab() === "menus"} label="右键菜单" onPress={() => tab.set("menus")} />
+            <Tab testID="settings-tab-admin" active={tab() === "admin"} label="管理员" onPress={() => tab.set("admin")} />
+            <Tab testID="settings-tab-menus" active={tab() === "menus"} label="右键菜单" onPress={() => tab.set("menus")} />
+            <Tab testID="settings-tab-agents" active={tab() === "agents"} label="Agent" onPress={() => tab.set("agents")} />
           </View>
         </View>
 
@@ -535,6 +571,171 @@ export function SettingsPanel() {
               </Each>
             </View>
           ) : null}
+
+          {tab() === "agents" ? (
+            <View class="gap-2 pr-1">
+              <View class="flex-row items-center gap-2">
+                <Text class="text-[10px] text-muted-foreground">
+                  全局识别本机 PATH、npm / pnpm / bun / scoop / cargo / winget / Python Scripts 与 Program Files 等位置的 Agent；npm 类 Agent 会按 engines.node 自动选用兼容的 Node 版本（mise / fnm / nvm / Volta / 系统安装，仅对本次启动生效）；也可添加任意自定义 Agent。
+                </Text>
+                <View class="flex-1" />
+                <View
+                  testID="settings-refresh-agents"
+                  class="rounded px-1.5 py-0.5 hover:bg-primary/10 active:bg-primary/15"
+                  onPress={() => void refreshAgents()}
+                >
+                  <Text class="text-[10px] font-medium text-primary">重新检测</Text>
+                </View>
+              </View>
+
+              <View class="gap-1 rounded-lg border border-border bg-muted/30 p-2">
+                <Text class="text-[11px] font-medium text-foreground">本机识别结果</Text>
+                <Each of={agents()}>
+                  {(a) => (
+                    <View class="flex-row items-center gap-1.5" style={{ minWidth: 0 }}>
+                      <View
+                        class={cls(
+                          "size-1.5 shrink-0 rounded-full",
+                          a().installed ? "bg-success" : "bg-muted-foreground/40",
+                        )}
+                      />
+                      <Text class="w-[124px] shrink-0 text-[11px] text-foreground truncate">
+                        {a().name}
+                      </Text>
+                      <View class="shrink-0 rounded bg-muted px-1 py-px">
+                        <Text class="text-[9px] text-muted-foreground">{a().kind}</Text>
+                      </View>
+                      <Text
+                        tooltip={tip(a().detail)}
+                        class={cls(
+                          "flex-1 text-[10px] truncate",
+                          a().installed ? "text-muted-foreground" : "text-muted-foreground/70",
+                        )}
+                      >
+                        {a().detail}
+                      </Text>
+                    </View>
+                  )}
+                </Each>
+              </View>
+
+              <View class="flex-row items-center gap-2">
+                <Text class="text-[10px] text-muted-foreground">
+                  自定义 Agent：cli 在底部终端运行命令（占位符 {"{paths} {prompt} {cwd}"}）；url 用模板唤起（{"{blocks} {cwd} {paths} {path}"}）。
+                </Text>
+                <View class="flex-1" />
+                <View
+                  testID="settings-add-agent"
+                  class="rounded px-1.5 py-0.5 hover:bg-primary/10 active:bg-primary/15"
+                  onPress={addAgent}
+                >
+                  <Text class="text-[10px] font-medium text-primary">+ 新增 Agent</Text>
+                </View>
+              </View>
+
+              {customAgents().length === 0 ? (
+                <Text class="text-[10px] text-muted-foreground">
+                  还没有自定义 Agent。点击「+ 新增 Agent」可接入任意命令行 Agent 或 URL 协议。
+                </Text>
+              ) : null}
+
+              <Each of={customAgents()}>
+                {(c) => (
+                  <View class="gap-1.5 rounded-lg border border-border bg-background p-2">
+                    <View class="flex-row items-center gap-1.5">
+                      <Text class="text-[11px] font-medium text-foreground">{c().name || "新 Agent"}</Text>
+                      <View class="rounded bg-muted px-1 py-px">
+                        <Text class="text-[9px] text-muted-foreground">{c().kind}</Text>
+                      </View>
+                      <View class="flex-1" />
+                      <View
+                        class={cls(
+                          "rounded px-1.5 py-0.5",
+                          c().enabled ? "bg-success/10 hover:bg-success/15" : "hover:bg-accent",
+                        )}
+                        onPress={() => patchAgent(c().id, { enabled: !c().enabled })}
+                      >
+                        <Text
+                          class={cls(
+                            "text-[10px] font-medium",
+                            c().enabled ? "text-success" : "text-muted-foreground",
+                          )}
+                        >
+                          {c().enabled ? "已启用" : "已停用"}
+                        </Text>
+                      </View>
+                      <View
+                        testID={`agent-delete-${c().id}`}
+                        class="rounded px-1.5 py-0.5 hover:bg-destructive/10"
+                        onPress={() => removeAgent(c().id)}
+                      >
+                        <Text class="text-[10px] font-medium text-destructive">删除</Text>
+                      </View>
+                    </View>
+                    <View class="flex-row gap-1.5">
+                      <View class="flex-1">
+                        <Field label="名称">
+                          <Input
+                            class={INPUT}
+                            value={c().name}
+                            onChange={(e) => patchAgent(c().id, { name: e.value })}
+                          />
+                        </Field>
+                      </View>
+                      <View class="flex-1">
+                        <Field label="调用方式">
+                          <View class="flex-row items-center gap-0.5 rounded-md bg-muted p-0.5">
+                            <Tab
+                              active={c().kind !== "url"}
+                              label="命令行（cli）"
+                              onPress={() => patchAgent(c().id, { kind: "cli" })}
+                            />
+                            <Tab
+                              active={c().kind === "url"}
+                              label="URL 模板"
+                              onPress={() => patchAgent(c().id, { kind: "url" })}
+                            />
+                          </View>
+                        </Field>
+                      </View>
+                    </View>
+                    <Field
+                      label={c().kind === "url" ? "URL 模板" : "命令（可执行文件名或完整路径）"}
+                      hint={
+                        c().kind === "url"
+                          ? "支持占位符 {blocks}（选中项内容块 JSON，已 URL 编码）、{cwd}、{paths}、{path}"
+                          : "留空或只写命令名时会在全局 PATH / npm 等目录中查找；也可填绝对路径"
+                      }
+                    >
+                      <Input
+                        class={INPUT}
+                        value={c().command}
+                        onChange={(e) => patchAgent(c().id, { command: e.value })}
+                        placeholder={
+                          c().kind === "url"
+                            ? "myagent://task?blocks={blocks}&cwd={cwd}"
+                            : "claude"
+                        }
+                      />
+                    </Field>
+                    {c().kind === "url" ? null : (
+                      <Field
+                        label="参数模板"
+                        hint="支持 {paths}（展开为多个路径参数）、{prompt}（单条初始提示）、{cwd}；留空表示不带参数启动"
+                      >
+                        <Input
+                          class={INPUT}
+                          value={c().args}
+                          onChange={(e) => patchAgent(c().id, { args: e.value })}
+                          placeholder="{prompt}"
+                        />
+                      </Field>
+                    )}
+                  </View>
+                )}
+              </Each>
+            </View>
+          ) : null}
         </Scroll>
 
         <View class="flex-row items-center gap-2 border-t border-border pt-2">
@@ -551,6 +752,10 @@ export function SettingsPanel() {
           {tab() === "menus" ? (
             <Button class={BTN_PRIMARY} onPress={saveAllMenus}>
               <Text class="text-[12px] font-medium text-primary-foreground">保存菜单</Text>
+            </Button>
+          ) : tab() === "agents" ? (
+            <Button testID="settings-save-agents" class={BTN_PRIMARY} onPress={saveAllAgents}>
+              <Text class="text-[12px] font-medium text-primary-foreground">保存 Agent</Text>
             </Button>
           ) : (
             <Button class={BTN_PRIMARY} onPress={save}>
