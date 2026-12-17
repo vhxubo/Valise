@@ -376,7 +376,7 @@ impl Valise {
         off(move || shell::open_with_default(&path)).await
     }
 
-    /// 强制用 winc 打开（忽略「打开程序」设置；文件夹交给资源管理器）。
+    /// 强制用 winc 打开（忽略「打开程序」设置；文件和文件夹都交给 winc）。
     pub async fn open_with_winc(path: String) -> Result<ActionOutcome, String> {
         off(move || {
             let cfg = config::load()?;

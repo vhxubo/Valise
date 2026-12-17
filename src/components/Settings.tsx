@@ -269,7 +269,7 @@ export function SettingsPanel() {
                     <Tab active={openWith() === "default"} label="系统默认程序" onPress={() => openWith.set("default")} />
                   </View>
                   <View class="flex-1" />
-                  <Text class="text-[11px] text-muted-foreground">文件夹始终用资源管理器打开</Text>
+                  <Text class="text-[11px] text-muted-foreground">文件夹默认用资源管理器，右键「打开方式」可用 winc 打开</Text>
                 </View>
                 {openWith() === "winc" ? (
                   <View class="gap-2">

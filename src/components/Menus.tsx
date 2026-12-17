@@ -116,13 +116,11 @@ export function OpenWithMenu(props: {
         label="用系统默认程序打开"
         onSelect={() => void openWithDefault(props.path())}
       />
-      {!isDir() ? (
-        <MenuAction
-          itemClass={props.itemClass}
-          label="用 winc 打开"
-          onSelect={() => void openWithWinc(props.path())}
-        />
-      ) : null}
+      <MenuAction
+        itemClass={props.itemClass}
+        label="用 winc 打开"
+        onSelect={() => void openWithWinc(props.path())}
+      />
       <MenuAction
         itemClass={props.itemClass}
         label="在命令提示符中打开"

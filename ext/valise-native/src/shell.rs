@@ -19,12 +19,22 @@ pub fn ps_quote(s: &str) -> String {
     format!("'{}'", s.replace('\'', "''"))
 }
 
+/// 统一成 Windows 反斜杠路径。
+///
+/// `fd --absolute-path` / `rg --json` 在 Windows 上会输出正斜杠或混合分隔符
+/// （`C:/Users/...`）。直接交给外部程序会出问题：winc 把 `C:/...` 当成 URL，
+/// 静默卡住不弹窗；explorer 的 `/select,` 也会失效。调用外部程序前一律先过这里。
+pub fn native_path(path: &str) -> String {
+    path.replace('/', "\\")
+}
+
 /// 文件所在目录（文件给父目录，目录给它自己）。
 pub fn working_dir(path: &str) -> String {
-    if paths::is_dir(path) {
-        path.to_string()
+    let path = native_path(path);
+    if paths::is_dir(&path) {
+        path
     } else {
-        paths::parent_of(path)
+        paths::parent_of(&path)
     }
 }
 
@@ -122,10 +132,11 @@ fn dedupe_open_paths(raw: &[String]) -> Vec<String> {
         if p.is_empty() {
             continue;
         }
-        if out.iter().any(|seen| seen.eq_ignore_ascii_case(p)) {
+        let p = native_path(p);
+        if out.iter().any(|seen| seen.eq_ignore_ascii_case(&p)) {
             continue;
         }
-        out.push(p.to_string());
+        out.push(p);
     }
     out
 }
@@ -135,11 +146,11 @@ fn dedupe_open_paths(raw: &[String]) -> Vec<String> {
 fn winc_open_args(fresh: bool, files: &[String]) -> Vec<String> {
     let mut args: Vec<String> = Vec::with_capacity(files.len() + 1);
     args.push(if fresh { "-n" } else { "--launcher" }.to_string());
-    args.extend(files.iter().cloned());
+    args.extend(files.iter().map(|f| native_path(f)));
     args
 }
 
-/// 用 winc.exe 打开一个或多个文件（同一条命令、同一个窗口）。
+/// 用 winc.exe 打开一个或多个文件 / 文件夹（同一条命令、同一个窗口）。
 ///
 /// * `settings.winc_fresh`（默认开）：`winc.exe -n "<p1>" "<p2>" …`——`-n` 另起一个进程，
 ///   得到的是新窗口而不是往已有窗口里插标签；再配合 `winc::disable_session_restore`
@@ -172,6 +183,8 @@ fn open_files_with_winc(settings: &Settings, files: &[String]) -> Result<ActionO
 
 /// 普通 PowerShell 打开：`-NoExit -Command "Set-Location -LiteralPath '…'; …"`。
 pub fn open_in_powershell(path: &str) -> Result<ActionOutcome, String> {
+    let path = native_path(path);
+    let path = path.as_str();
     if !Path::new(path).exists() {
         return Err(format!("路径不存在：{path}"));
     }
@@ -202,6 +215,8 @@ pub fn open_in_powershell(path: &str) -> Result<ActionOutcome, String> {
 
 /// 强制用系统默认关联程序打开（忽略「打开程序」设置；文件夹仍交给资源管理器）。
 pub fn open_with_default(path: &str) -> Result<ActionOutcome, String> {
+    let path = native_path(path);
+    let path = path.as_str();
     if !Path::new(path).exists() {
         return Err(format!("路径不存在：{path}"));
     }
@@ -216,19 +231,19 @@ pub fn open_with_default(path: &str) -> Result<ActionOutcome, String> {
     })
 }
 
-/// 强制用 winc 打开（忽略「打开程序」设置；文件夹仍交给资源管理器）。
+/// 强制用 winc 打开（忽略「打开程序」设置；文件与文件夹都交给 winc）。
 pub fn open_with_winc(settings: &Settings, path: &str) -> Result<ActionOutcome, String> {
-    if !Path::new(path).exists() {
+    let path = native_path(path);
+    if !Path::new(&path).exists() {
         return Err(format!("路径不存在：{path}"));
     }
-    if paths::is_dir(path) {
-        return reveal(path);
-    }
-    open_files_with_winc(settings, &[path.to_string()])
+    open_files_with_winc(settings, &[path])
 }
 
 /// 在独立的命令提示符窗口打开路径所在目录（文件取父目录）。
 pub fn open_in_cmd(path: &str) -> Result<ActionOutcome, String> {
+    let path = native_path(path);
+    let path = path.as_str();
     if !Path::new(path).exists() {
         return Err(format!("路径不存在：{path}"));
     }
@@ -244,6 +259,8 @@ pub fn open_in_cmd(path: &str) -> Result<ActionOutcome, String> {
 
 /// 打开系统「打开方式」选择对话框（Windows `ShellExecute(openas)`）。
 pub fn open_with_dialog(path: &str) -> Result<ActionOutcome, String> {
+    let path = native_path(path);
+    let path = path.as_str();
     if !Path::new(path).exists() {
         return Err(format!("路径不存在：{path}"));
     }
@@ -272,6 +289,8 @@ pub fn open_with_dialog(path: &str) -> Result<ActionOutcome, String> {
 
 /// 打开文件 / 文件夹的系统「属性」对话框。
 pub fn show_properties(path: &str) -> Result<ActionOutcome, String> {
+    let path = native_path(path);
+    let path = path.as_str();
     if !Path::new(path).exists() {
         return Err(format!("路径不存在：{path}"));
     }
@@ -295,7 +314,7 @@ pub fn show_properties(path: &str) -> Result<ActionOutcome, String> {
 pub fn copy_files_to_clipboard(raw_paths: &[String]) -> Result<ActionOutcome, String> {
     let paths: Vec<String> = raw_paths
         .iter()
-        .map(|p| p.trim().to_string())
+        .map(|p| native_path(p.trim()))
         .filter(|p| !p.is_empty())
         .collect();
     if paths.is_empty() {
@@ -328,6 +347,8 @@ pub fn copy_files_to_clipboard(raw_paths: &[String]) -> Result<ActionOutcome, St
 
 /// 管理员打开：先过后缀白名单，再 `Start-Process -Verb RunAs`。
 pub fn open_elevated(settings: &Settings, path: &str) -> Result<ActionOutcome, String> {
+    let path = native_path(path);
+    let path = path.as_str();
     if paths::is_dir(path) {
         return Err("「管理员打开」只对可执行文件 / 脚本生效，文件夹无需提权。".into());
     }
@@ -412,6 +433,8 @@ pub fn explorer_arg(path: &str) -> String {
 /// 当成无效项忽略掉，于是打开的是「此电脑 / 文档」这种默认位置——这就是
 /// 「打开所在目录的地址不对」的根因。
 pub fn reveal(path: &str) -> Result<ActionOutcome, String> {
+    let path = native_path(path);
+    let path = path.as_str();
     if !Path::new(path).exists() {
         return Err(format!("路径不存在：{path}"));
     }
@@ -454,6 +477,8 @@ pub fn copy_path(path: &str) -> Result<ActionOutcome, String> {
 
 /// 把文件或目录移到系统回收站（Windows `SHFileOperationW` + `FOF_ALLOWUNDO`）。
 pub fn delete_to_trash(path: &str) -> Result<ActionOutcome, String> {
+    let path = native_path(path);
+    let path = path.as_str();
     let p = Path::new(path);
     if path.trim().is_empty() || !p.exists() {
         return Err(format!("路径不存在：{path}"));
@@ -851,7 +876,14 @@ mod tests {
 
     #[test]
     fn working_dir_of_file_is_parent() {
-        assert_eq!(working_dir(r"C:/work/a.txt"), r"C:/work");
+        assert_eq!(working_dir(r"C:/work/a.txt"), r"C:\work");
+    }
+
+    #[test]
+    fn native_path_converts_forward_slashes() {
+        assert_eq!(native_path("C:/work/a.txt"), r"C:\work\a.txt");
+        assert_eq!(native_path(r"C:\work\a.txt"), r"C:\work\a.txt");
+        assert_eq!(native_path("//server/share/a"), r"\\server\share\a");
     }
 
     /// 多选打开：所有文件放在同一条 winc 命令里（新窗口 `-n` / 已有窗口 `--launcher`）。
@@ -877,6 +909,20 @@ mod tests {
                 r"C:\work\b.txt".to_string(),
             ]
         );
+        // 搜索结果路径可能是正斜杠 / 混合分隔符：交给 winc 前必须统一成反斜杠，
+        // 否则 winc 把 `C:/...` 当 URL，静默卡住不弹窗。
+        let mixed = vec![
+            "C:/Users/me/project/a.ts".to_string(),
+            r"C:/Users/me/project\b.ts".to_string(),
+        ];
+        assert_eq!(
+            winc_open_args(true, &mixed),
+            vec![
+                "-n".to_string(),
+                r"C:\Users\me\project\a.ts".to_string(),
+                r"C:\Users\me\project\b.ts".to_string(),
+            ]
+        );
     }
 
     #[test]
@@ -885,7 +931,7 @@ mod tests {
             r"C:\work\a.txt".to_string(),
             r"  c:\WORK\A.TXT  ".to_string(),
             String::new(),
-            r"C:\work\b.txt".to_string(),
+            "C:/work/b.txt".to_string(),
         ];
         assert_eq!(
             dedupe_open_paths(&raw),

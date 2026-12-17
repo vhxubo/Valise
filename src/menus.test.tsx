@@ -79,6 +79,11 @@ test("侧栏文件夹与分组菜单不显示分组小标题", async () => {
   expect(folderMenu).not.toContain("协作");
   expect(folderMenu).not.toContain("管理");
   expect(folderMenu).not.toContain("分组");
+  // 文件夹也支持用 winc 打开：打开方式子菜单里必须有这一项。
+  await app.press("id:menu-open-with");
+  await app.waitUntil(() => app.texts().includes("用 winc 打开"), { timeout: 8000 });
+  expect(app.texts()).toContain("用 winc 打开");
+  await app.keyboard.press("escape");
   await app.keyboard.press("escape");
 
   await app.rightClick("id:group-default");
