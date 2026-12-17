@@ -138,6 +138,8 @@ pub fn refresh(cfg: &mut Config) {
         }
         a.kind = if a.kind.trim().eq_ignore_ascii_case("url") {
             "url".into()
+        } else if a.kind.trim().eq_ignore_ascii_case("app") {
+            "app".into()
         } else {
             "cli".into()
         };

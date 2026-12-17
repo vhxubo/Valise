@@ -28,6 +28,9 @@ test("设置面板展示全局 Agent 识别结果并支持新增自定义 Agent"
   await app.waitUntil(() => app.texts().join("\n").includes("本机识别结果"), { timeout: 8000 });
   const texts = app.texts().join("\n");
   expect(texts).toContain("WorkBuddy");
+  expect(texts).toContain("Paseo");
+  expect(texts).toContain("T3 Code");
+  expect(texts).toContain("Orca");
   expect(texts).toContain("Claude Code");
   expect(texts).toContain("Codex");
   expect(texts).toContain("自定义 Agent");
@@ -36,6 +39,7 @@ test("设置面板展示全局 Agent 识别结果并支持新增自定义 Agent"
   await app.press("id:settings-add-agent");
   await app.waitUntil(() => app.texts().join("\n").includes("参数模板"), { timeout: 8000 });
   expect(app.texts().join("\n")).toContain("新 Agent");
+  expect(app.texts().join("\n")).toContain("桌面应用 app");
   await app.press("取消");
 });
 

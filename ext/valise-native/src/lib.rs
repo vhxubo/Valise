@@ -510,7 +510,8 @@ impl Valise {
         off(move || config::save_agents(agents)).await
     }
 
-    /// 把选中的文件 / 文件夹交给指定 Agent：桌面端走深链，命令行 Agent 在底部终端启动。
+    /// 把选中的文件 / 文件夹交给指定 Agent：WorkBuddy 等走深链，Paseo / T3 Code / Orca 等桌面应用
+    /// 交给各自客户端入口，命令行 Agent 在底部终端启动。
     pub async fn send_to_agent(
         agent_id: String,
         paths: Vec<String>,

@@ -72,9 +72,10 @@ Release 附件：
 侧栏文件夹、搜索结果行、目录浏览条目与变更行的右键菜单都带「发送到 Agent」子菜单，自动识别本机可用 Agent：
 
 - **桌面端任务深链**：首批接入 **WorkBuddy** 与 **WorkBuddy AI**（按此顺序），选中的文件 / 文件夹以附件形式加入 Agent 的新任务输入框，同时把所在目录 / 文件夹预填为工作目录；加入后不会自动发送消息，等待用户在 Agent 里输入指示词。需要对应桌面端已安装并启动过一次（已注册 `workbuddy://` / `workbuddy-ai://` 协议）。
-- **全局命令行 Agent 识别**：自动探测 `PATH` 以及 npm / pnpm / Yarn / bun / scoop / cargo / winget / Chocolatey / Python Scripts / `%LOCALAPPDATA%\Programs` 等全局位置，支持 Claude Code、Codex、Gemini CLI、Qwen Code、OpenCode、GitHub Copilot CLI、Cursor Agent、Aider、Amp、Goose、Crush、Cline、Factory Droid、Kiro CLI、iFlow CLI、Kilo Code、Codebuff、Continue CLI、OpenHands、Auggie、Plandex 等常见 Agent CLI。选中后在**底部内置终端**里以公共工作目录直接启动，并把选中路径作为初始提示（`{prompt}`）或文件参数（`{paths}`）传入；子菜单只列出已探测到的命令行 Agent。
+- **桌面 Agent 应用**：自动识别本机安装的 **Paseo**、**T3 Code**、**Orca**（`%LOCALAPPDATA%\Programs` 下的安装目录或已注册的 `t3code://` / `orca://` 协议），选中后以选中项所在目录（单项文件夹、文件父目录或多选公共父目录）作为项目打开：Paseo 用 `--open-project` 打开项目；T3 Code 通过应用自带的 `t3` CLI（`t3 app <目录>`）在桌面端打开项目；Orca 先确保应用运行，再注册 Git 仓库 / 文件夹工作区，并把选中的文件作为标签页打开（最后聚焦）。不支持把磁盘根目录或跨盘项目作为同一项目发送。
+- **全局命令行 Agent 识别**：自动探测 `PATH` 以及 npm / pnpm / Yarn / bun / scoop / cargo / winget / Chocolatey / Python Scripts / `%LOCALAPPDATA%\Programs` 等全局位置，支持 Claude Code、Codex、CodeBuddy Code、DeepSeek Harness、Gemini CLI、Qwen Code、OpenCode、GitHub Copilot CLI、Cursor Agent、Aider、Amp、Goose、Crush、Cline、Factory Droid、Kiro CLI、iFlow CLI、Kilo Code、Codebuff、Continue CLI、OpenHands、Auggie、Plandex 等常见 Agent CLI。选中后在**底部内置终端**里以公共工作目录直接启动，并把选中路径作为初始提示（`{prompt}`）或文件参数（`{paths}`）传入；子菜单只列出已探测到的命令行 Agent。
 - **Node 版本自动适配**：npm 安装的 Agent 在启动前会读取其 `engines.node` 要求，自动从本机已安装的 Node 中挑选兼容版本（支持 mise / fnm / nvm-windows / Volta / asdf / 系统安装 / PATH）；遇到 mise 等版本管理器的 shim 时会直接定位到提供该命令的 Node 版本目录，普通全局 shim 则把兼容 Node 前置到本次终端会话的 `PATH`。只对本次启动生效，不修改全局版本配置；本机没有满足要求的 Node 时会明确提示所需版本与可用版本。
-- **自定义 Agent**：在「设置 → Agent」里可查看全局识别结果、重新检测，并新增任意自定义 Agent：`cli` 类型填写命令与参数模板（支持 `{paths}` `{prompt}` `{cwd}`），`url` 类型填写 URL 模板（支持 `{blocks}` `{cwd}` `{paths}` `{path}`），同样会出现在右键子菜单。
+- **自定义 Agent**：在「设置 → Agent」里可查看全局识别结果、重新检测，并新增任意自定义 Agent：`cli` 类型填写命令与参数模板（支持 `{paths}` `{prompt}` `{cwd}`），`app` 类型直接启动桌面应用（同样支持参数模板，不占用终端标签），`url` 类型填写 URL 模板（支持 `{blocks}` `{cwd}` `{paths}` `{path}`），同样会出现在右键子菜单。
 - 多选搜索结果或文件夹后右键可一次交给整组；不存在的路径会被拒绝并提示。
 
 ## 开发

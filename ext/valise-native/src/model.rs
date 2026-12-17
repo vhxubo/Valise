@@ -210,7 +210,7 @@ pub struct AgentInfo {
     pub id: String,
     /// 菜单展示名。
     pub name: String,
-    /// 调用方式：`protocol`（任务深链）/ `cli`（命令行 Agent，在底部终端启动）/ `url`（自定义 URL 模板）。
+    /// 调用方式：`protocol`（任务深链）/ `cli`（命令行 Agent，在底部终端启动）/ `app`（桌面 Agent 应用）/ `url`（自定义 URL 模板）。
     pub kind: String,
     /// 调起用的 URL 协议（`workbuddy` / `workbuddy-ai`；cli 为空）。
     pub scheme: String,
@@ -232,11 +232,11 @@ pub struct CustomAgent {
     pub id: String,
     /// 菜单展示名。
     pub name: String,
-    /// 调用方式：`cli`（在底部终端启动命令行 Agent）或 `url`（URL 模板交给系统协议打开）。
+    /// 调用方式：`cli`（在底部终端启动命令行 Agent）、`app`（直接启动桌面应用）或 `url`（URL 模板交给系统协议打开）。
     pub kind: String,
-    /// cli：可执行文件名或完整路径；url：URL 模板（支持 `{blocks}` `{cwd}` `{paths}` `{path}`）。
+    /// cli：可执行文件名或完整路径；app：应用可执行文件；url：URL 模板（支持 `{blocks}` `{cwd}` `{paths}` `{path}`）。
     pub command: String,
-    /// cli 参数模板（支持 `{paths}` `{prompt}` `{cwd}`，按空白拆分，引号内保留整体）。
+    /// cli / app 参数模板（支持 `{paths}` `{prompt}` `{cwd}`，按空白拆分，引号内保留整体）。
     pub args: String,
     /// 是否启用。
     pub enabled: bool,
@@ -264,7 +264,7 @@ pub struct AgentLaunch {
     pub message: String,
     /// 实际执行的命令 / URL（展示用）。
     pub command: String,
-    /// `url` 或 `terminal`。
+    /// `url`（已唤起桌面端/自定义模板）、`terminal`（底部终端会话）或 `desktop`（已交给桌面应用）。
     pub mode: String,
     /// 终端标签标题（terminal 模式）。
     pub title: String,

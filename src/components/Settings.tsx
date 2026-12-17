@@ -576,7 +576,7 @@ export function SettingsPanel() {
             <View class="gap-2 pr-1">
               <View class="flex-row items-center gap-2">
                 <Text class="text-[10px] text-muted-foreground">
-                  全局识别本机 PATH、npm / pnpm / bun / scoop / cargo / winget / Python Scripts 与 Program Files 等位置的 Agent；npm 类 Agent 会按 engines.node 自动选用兼容的 Node 版本（mise / fnm / nvm / Volta / 系统安装，仅对本次启动生效）；也可添加任意自定义 Agent。
+                  全局识别本机桌面 Agent（WorkBuddy / WorkBuddy AI / Paseo / T3 Code / Orca）与 PATH、npm / pnpm / bun / scoop / cargo / winget / Python Scripts 等位置的命令行 Agent；npm 类 Agent 会按 engines.node 自动选用兼容的 Node 版本（mise / fnm / nvm / Volta / 系统安装，仅对本次启动生效）；也可添加任意自定义 Agent。
                 </Text>
                 <View class="flex-1" />
                 <View
@@ -621,7 +621,7 @@ export function SettingsPanel() {
 
               <View class="flex-row items-center gap-2">
                 <Text class="text-[10px] text-muted-foreground">
-                  自定义 Agent：cli 在底部终端运行命令（占位符 {"{paths} {prompt} {cwd}"}）；url 用模板唤起（{"{blocks} {cwd} {paths} {path}"}）。
+                  自定义 Agent：cli 在底部终端运行命令（占位符 {"{paths} {prompt} {cwd}"}）；app 直接启动桌面应用；url 用模板唤起（{"{blocks} {cwd} {paths} {path}"}）。
                 </Text>
                 <View class="flex-1" />
                 <View
@@ -686,9 +686,14 @@ export function SettingsPanel() {
                         <Field label="调用方式">
                           <View class="flex-row items-center gap-0.5 rounded-md bg-muted p-0.5">
                             <Tab
-                              active={c().kind !== "url"}
-                              label="命令行（cli）"
+                              active={c().kind === "cli"}
+                              label="命令行 cli"
                               onPress={() => patchAgent(c().id, { kind: "cli" })}
+                            />
+                            <Tab
+                              active={c().kind === "app"}
+                              label="桌面应用 app"
+                              onPress={() => patchAgent(c().id, { kind: "app" })}
                             />
                             <Tab
                               active={c().kind === "url"}
@@ -700,7 +705,13 @@ export function SettingsPanel() {
                       </View>
                     </View>
                     <Field
-                      label={c().kind === "url" ? "URL 模板" : "命令（可执行文件名或完整路径）"}
+                      label={
+                        c().kind === "url"
+                          ? "URL 模板"
+                          : c().kind === "app"
+                            ? "程序（可执行文件名或完整路径）"
+                            : "命令（可执行文件名或完整路径）"
+                      }
                       hint={
                         c().kind === "url"
                           ? "支持占位符 {blocks}（选中项内容块 JSON，已 URL 编码）、{cwd}、{paths}、{path}"
@@ -714,7 +725,9 @@ export function SettingsPanel() {
                         placeholder={
                           c().kind === "url"
                             ? "myagent://task?blocks={blocks}&cwd={cwd}"
-                            : "claude"
+                            : c().kind === "app"
+                              ? "Paseo.exe"
+                              : "claude"
                         }
                       />
                     </Field>

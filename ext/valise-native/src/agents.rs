@@ -1,18 +1,22 @@
 //! 右键「发送到 Agent」：把选中的文件 / 文件夹交给本机任意可用 Agent。
 //!
-//! 三类调用方式：
+//! 四类调用方式：
 //! * 桌面端任务深链（`protocol`）：WorkBuddy（`workbuddy://`）与 WorkBuddy AI（`workbuddy-ai://`），
 //!   共用 `{scheme}://task?action=start&promptContentBlocks=<JSON>&cwd=<目录>`，
 //!   `promptContentBlocks` 是 `resource_link` 内容块数组（`mentionType` 为 `file` / `folder`），
 //!   渲染端调用 `conversations.prepareInput` 放进新会话输入框，等用户输入指示词；
+//! * 桌面 Agent 应用（`app`）：自动识别 Paseo / T3 Code / Orca，按各自客户端能力打开项目：
+//!   Paseo 传 `--open-project <项目目录>`；T3 Code 用内置 CLI `t3 app <项目目录>`；
+//!   Orca 先 `orca open` 确保运行，再 `orca repo add` 注册项目并用 `orca file open` 打开选中文件；
 //! * 命令行 Agent（`cli`）：全局探测本机 PATH、npm / pnpm / bun / scoop / cargo / winget /
 //!   Python Scripts / `%LOCALAPPDATA%\Programs` 等位置里的常见 Agent CLI，在底部内置终端里
 //!   以公共工作目录直接启动，并把选中路径作为初始提示（`{prompt}`）或文件参数（`{paths}`）传入；
-//! * 自定义 Agent（`custom`）：配置里可添加任意 `cli` 命令模板或 `url` 深链模板。
+//! * 自定义 Agent（`custom`）：配置里可添加任意 `cli` 命令模板、`app` 桌面程序或 `url` 深链模板。
 
 use std::env;
 use std::fs;
 use std::path::{Component, Path, PathBuf};
+use std::time::Duration;
 
 use serde_json::{json, Value};
 
@@ -31,6 +35,17 @@ const MAX_URL_LEN: usize = 12_000;
 /// 自定义 Agent 在列表 / 调用时使用的 id 前缀，避免与内置 id 冲突。
 const CUSTOM_PREFIX: &str = "custom:";
 
+/// 桌面 Agent 应用的专用调用适配器。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum AppHandler {
+    /// Paseo：`Paseo.exe --open-project <cwd>` 打开项目窗口。
+    Paseo,
+    /// T3 Code：用内置 CLI `t3 app <cwd>` 在桌面端打开项目（未运行时会先拉起桌面端）。
+    T3Code,
+    /// Orca：`orca open` 确保运行，再注册项目 / 打开选中文件。
+    Orca,
+}
+
 /// 内置 Agent 的调用定义。
 enum LaunchDef {
     /// 桌面端任务深链。
@@ -40,6 +55,16 @@ enum LaunchDef {
         install_dir: &'static str,
         /// 安装目录里的启动器 exe。
         exe_name: &'static str,
+    },
+    /// 桌面 Agent 应用（非深链类，按应用各自的 CLI / 启动参数接入）。
+    Desktop {
+        /// `%LOCALAPPDATA%\Programs` 下的安装目录名。
+        install_dir: &'static str,
+        /// 安装目录里的可执行文件候选（按顺序；都没命中时扫描目录内非卸载 exe）。
+        exes: &'static [&'static str],
+        /// 系统注册的 URL 协议（可为空；用于识别装在非默认目录的应用）。
+        scheme: &'static str,
+        handler: AppHandler,
     },
     /// 命令行 Agent（在底部终端启动）。
     Cli {
@@ -56,6 +81,26 @@ struct AgentDef {
     id: &'static str,
     name: &'static str,
     launch: LaunchDef,
+}
+
+const fn desktop(
+    id: &'static str,
+    name: &'static str,
+    install_dir: &'static str,
+    exes: &'static [&'static str],
+    scheme: &'static str,
+    handler: AppHandler,
+) -> AgentDef {
+    AgentDef {
+        id,
+        name,
+        launch: LaunchDef::Desktop {
+            install_dir,
+            exes,
+            scheme,
+            handler,
+        },
+    }
 }
 
 const fn cli(
@@ -97,6 +142,30 @@ const BUILTIN_AGENTS: &[AgentDef] = &[
             exe_name: "WorkBuddyAI.exe",
         },
     },
+    desktop(
+        "paseo",
+        "Paseo",
+        "Paseo",
+        &["Paseo.exe"],
+        "",
+        AppHandler::Paseo,
+    ),
+    desktop(
+        "t3code",
+        "T3 Code",
+        "t3code",
+        &["T3 Code.exe", "T3 Code (Beta).exe"],
+        "t3code",
+        AppHandler::T3Code,
+    ),
+    desktop(
+        "orca",
+        "Orca",
+        "orca",
+        &["Orca.exe"],
+        "orca",
+        AppHandler::Orca,
+    ),
     cli(
         "claude-code",
         "Claude Code",
@@ -110,6 +179,20 @@ const BUILTIN_AGENTS: &[AgentDef] = &[
         &["codex"],
         &["{prompt}"],
         "可运行 npm install -g @openai/codex 安装",
+    ),
+    cli(
+        "codebuddy-code",
+        "CodeBuddy Code",
+        &["codebuddy-code", "codebuddy", "cbc"],
+        &["{prompt}"],
+        "可安装 CodeBuddy Code 后重试",
+    ),
+    cli(
+        "deepseek-harness",
+        "DeepSeek Harness",
+        &["dsh-tui", "dst"],
+        &["--", "{prompt}"],
+        "可安装 DeepSeek Harness（dsh-tui）后重试",
     ),
     cli(
         "gemini-cli",
@@ -259,7 +342,8 @@ fn find_def(id: &str) -> Option<&'static AgentDef> {
 
 /// 列出内置 Agent 与配置里的自定义 Agent（含本机是否可用）。
 ///
-/// 顺序：WorkBuddy → WorkBuddy AI → 已安装的命令行 Agent → 未安装的命令行 Agent → 自定义 Agent。
+/// 顺序：WorkBuddy → WorkBuddy AI → Paseo → T3 Code → Orca → 已安装的命令行 Agent
+/// → 未安装的命令行 Agent → 自定义 Agent。
 pub fn list() -> Vec<AgentInfo> {
     let cfg = config::load().unwrap_or_default();
     list_with(&cfg)
@@ -279,6 +363,14 @@ fn list_with(cfg: &Config) -> Vec<AgentInfo> {
                 exe_name,
             } => out.push(info_for_protocol(
                 def.id, def.name, scheme, install_dir, exe_name,
+            )),
+            LaunchDef::Desktop {
+                install_dir,
+                exes,
+                scheme,
+                ..
+            } => out.push(info_for_desktop(
+                def.id, def.name, install_dir, exes, scheme,
             )),
             LaunchDef::Cli { commands, hint, .. } => {
                 let info = info_for_cli(
@@ -332,6 +424,148 @@ fn info_for_protocol(
         detail,
         custom: false,
     }
+}
+
+/// 桌面应用安装位置：启动器 exe 与安装目录。
+struct DesktopApp {
+    exe: PathBuf,
+    dir: PathBuf,
+}
+
+fn info_for_desktop(
+    id: &str,
+    name: &str,
+    install_dir: &str,
+    exes: &[&str],
+    scheme: &str,
+) -> AgentInfo {
+    let found = find_desktop_app(install_dir, exes, scheme);
+    let (installed, command, detail) = match found {
+        Some(app) => {
+            let exe = app.exe.to_string_lossy().to_string();
+            (true, exe.clone(), exe)
+        }
+        None => (false, String::new(), format!("未检测到 {name} 桌面端")),
+    };
+    AgentInfo {
+        id: id.into(),
+        name: name.into(),
+        kind: "app".into(),
+        scheme: scheme.into(),
+        command,
+        installed,
+        detail,
+        custom: false,
+    }
+}
+
+/// 在 `%LOCALAPPDATA%\Programs\<install_dir>` 下按候选名找启动器 exe；都没命中时
+/// 扫描目录内首个非卸载 exe；仍找不到再退回系统已注册协议指向的 exe。
+fn find_desktop_app(install_dir: &str, exes: &[&str], scheme: &str) -> Option<DesktopApp> {
+    if let Some(base) = env::var_os("LOCALAPPDATA") {
+        let dir = PathBuf::from(base).join("Programs").join(install_dir);
+        if let Some(exe) = find_exe_in_dir(&dir, exes) {
+            return Some(DesktopApp { exe, dir });
+        }
+    }
+    if !scheme.is_empty() {
+        if let Some(exe) = protocol_exe(scheme) {
+            let path = PathBuf::from(&exe);
+            let dir = path
+                .parent()
+                .map(Path::to_path_buf)
+                .unwrap_or_else(PathBuf::new);
+            return Some(DesktopApp { exe: path, dir });
+        }
+    }
+    None
+}
+
+fn find_exe_in_dir(dir: &Path, exes: &[&str]) -> Option<PathBuf> {
+    if !dir.is_dir() {
+        return None;
+    }
+    for name in exes {
+        let candidate = dir.join(name);
+        if candidate.is_file() {
+            return Some(candidate);
+        }
+    }
+    let mut scanned: Vec<PathBuf> = fs::read_dir(dir)
+        .ok()?
+        .flatten()
+        .map(|entry| entry.path())
+        .filter(|path| path.is_file())
+        .filter(|path| {
+            path.extension()
+                .map(|ext| ext.eq_ignore_ascii_case("exe"))
+                .unwrap_or(false)
+        })
+        .filter(|path| {
+            let stem = path
+                .file_stem()
+                .map(|name| name.to_string_lossy().to_ascii_lowercase())
+                .unwrap_or_default();
+            !stem.starts_with("uninstall") && !stem.starts_with("elevate") && !stem.starts_with("update")
+        })
+        .collect();
+    scanned.sort();
+    scanned.into_iter().next()
+}
+
+/// 读取系统已注册协议（`HKCR\<scheme>\shell\open\command`）指向的可执行文件。
+#[cfg(windows)]
+fn protocol_exe(scheme: &str) -> Option<String> {
+    use std::ffi::OsStr;
+    use std::os::windows::ffi::OsStrExt;
+    use windows_sys::Win32::System::Registry::{
+        HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, RRF_RT_REG_EXPAND_SZ, RRF_RT_REG_SZ, RegGetValueW,
+    };
+    let sub = format!("Software\\Classes\\{scheme}\\shell\\open\\command");
+    let wide: Vec<u16> = OsStr::new(&sub)
+        .encode_wide()
+        .chain(std::iter::once(0))
+        .collect();
+    for root in [HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE] {
+        let mut buf = [0u16; 2048];
+        let mut size = (buf.len() * size_of::<u16>()) as u32;
+        let rc = unsafe {
+            RegGetValueW(
+                root,
+                wide.as_ptr(),
+                std::ptr::null(),
+                RRF_RT_REG_SZ | RRF_RT_REG_EXPAND_SZ,
+                std::ptr::null_mut(),
+                buf.as_mut_ptr() as *mut _,
+                &mut size,
+            )
+        };
+        if rc == 0 {
+            let len = ((size as usize) / size_of::<u16>()).min(buf.len());
+            let text = String::from_utf16_lossy(&buf[..len]);
+            if let Some(exe) = exe_from_command(text.trim_matches('\0')) {
+                return Some(exe);
+            }
+        }
+    }
+    None
+}
+
+#[cfg(not(windows))]
+fn protocol_exe(_scheme: &str) -> Option<String> {
+    None
+}
+
+/// 从协议命令模板（如 `"C:\...\App.exe" "%1"`）取可执行文件路径。
+fn exe_from_command(command: &str) -> Option<String> {
+    let trimmed = command.trim();
+    if let Some(rest) = trimmed.strip_prefix('"') {
+        let end = rest.find('"')?;
+        let path = rest[..end].trim();
+        return (!path.is_empty()).then(|| path.to_string());
+    }
+    let token = trimmed.split_whitespace().next()?;
+    (!token.is_empty()).then(|| token.to_string())
 }
 
 fn info_for_cli(
@@ -413,6 +647,24 @@ fn info_for_custom(
             custom: true,
         };
     }
+    if kind == "app" {
+        let resolved = detector.resolve(&c.command);
+        let installed = resolved.is_some();
+        let detail = match &resolved {
+            Some(path) => path.clone(),
+            None => format!("未找到命令：{}", c.command),
+        };
+        return AgentInfo {
+            id,
+            name: c.name.clone(),
+            kind: "app".into(),
+            scheme: String::new(),
+            command: resolved.unwrap_or_default(),
+            installed,
+            detail,
+            custom: true,
+        };
+    }
     let resolved = detector.resolve(&c.command);
     let installed = resolved.is_some();
     let mut command = resolved.clone().unwrap_or_default();
@@ -441,8 +693,11 @@ fn info_for_custom(
 }
 
 fn normalize_kind(kind: &str) -> &'static str {
-    if kind.trim().eq_ignore_ascii_case("url") {
+    let k = kind.trim();
+    if k.eq_ignore_ascii_case("url") {
         "url"
+    } else if k.eq_ignore_ascii_case("app") {
+        "app"
     } else {
         "cli"
     }
@@ -687,6 +942,20 @@ pub fn send(agent_id: &str, raw_paths: &[String]) -> Result<AgentLaunch, String>
                 let message = count_message(def.name, &items, "加入");
                 Ok(url_launch(url, message))
             }
+            LaunchDef::Desktop {
+                install_dir,
+                exes,
+                scheme,
+                handler,
+            } => {
+                let app = find_desktop_app(install_dir, exes, scheme).ok_or_else(|| {
+                    format!(
+                        "未检测到 {}。请先安装 {} 桌面端并启动一次。",
+                        def.name, def.name
+                    )
+                })?;
+                launch_desktop(def.name, *handler, &app, &items)
+            }
             LaunchDef::Cli {
                 commands,
                 args,
@@ -722,7 +991,8 @@ fn send_custom(c: &CustomAgent, items: &[AgentPath]) -> Result<AgentLaunch, Stri
     if !c.enabled {
         return Err(format!("{} 已停用。", c.name));
     }
-    if normalize_kind(&c.kind) == "url" {
+    let kind = normalize_kind(&c.kind);
+    if kind == "url" {
         let url = build_custom_url(&c.command, items);
         if url.trim().is_empty() {
             return Err(format!("{} 的 URL 模板为空。", c.name));
@@ -737,6 +1007,30 @@ fn send_custom(c: &CustomAgent, items: &[AgentPath]) -> Result<AgentLaunch, Stri
         return Ok(url_launch(url, format!("已发送到 {}", c.name)));
     }
     let detector = Detector::new();
+    if kind == "app" {
+        let program = detector
+            .resolve(&c.command)
+            .ok_or_else(|| format!("未找到 {} 的命令：{}", c.name, c.command))?;
+        let template = split_template(&c.args);
+        let cwd = common_cwd(items).unwrap_or_default();
+        let args = expand_args(&template, items, &cwd);
+        let spawned = if cwd.is_empty() {
+            sysproc::spawn_detached(&program, &args)
+        } else {
+            sysproc::spawn_detached_in(&program, &args, &cwd)
+        };
+        spawned.map_err(|e| format!("启动 {} 失败：{e}", c.name))?;
+        let message = if items.len() == 1 {
+            format!("已把「{}」发送到 {}", paths::name_of(&items[0].path), c.name)
+        } else {
+            format!("已把 {} 项发送到 {}", items.len(), c.name)
+        };
+        return Ok(desktop_launch(
+            message,
+            display_command(&program, &args),
+            cwd,
+        ));
+    }
     let raw_program = detector
         .resolve(&c.command)
         .ok_or_else(|| format!("未找到 {} 的命令：{}", c.name, c.command))?;
@@ -755,6 +1049,302 @@ fn send_custom(c: &CustomAgent, items: &[AgentPath]) -> Result<AgentLaunch, Stri
         items,
         target.path_prefix.as_deref(),
     )
+}
+
+/// 桌面 Agent 应用：把选中项所在的项目目录交给应用各自的客户端入口。
+fn launch_desktop(
+    name: &str,
+    handler: AppHandler,
+    app: &DesktopApp,
+    items: &[AgentPath],
+) -> Result<AgentLaunch, String> {
+    let project = desktop_project_cwd(name, items)?;
+    let exe = app.exe.to_string_lossy().to_string();
+    match handler {
+        AppHandler::Paseo => {
+            let args = vec!["--open-project".to_string(), project.clone()];
+            sysproc::spawn_detached(&exe, &args).map_err(|e| format!("启动 {name} 失败：{e}"))?;
+            Ok(desktop_launch(
+                desktop_project_message(name, &project, items),
+                display_command(&exe, &args),
+                project,
+            ))
+        }
+        AppHandler::T3Code => launch_t3code(name, app, &project, items),
+        AppHandler::Orca => launch_orca(name, app, &project, items),
+    }
+}
+
+/// 选中项共用的项目目录：桌面应用按单个项目打开，拒绝跨盘 / 磁盘根目录。
+fn desktop_project_cwd(name: &str, items: &[AgentPath]) -> Result<String, String> {
+    let project = common_cwd(items).ok_or_else(|| {
+        format!("所选项目不在同一目录下，无法作为同一项目发送到 {name}。")
+    })?;
+    if Path::new(&project).parent().is_none() {
+        return Err(format!(
+            "不能把磁盘根目录作为项目发送到 {name}，请选择具体项目文件夹。"
+        ));
+    }
+    Ok(project)
+}
+
+fn desktop_project_message(name: &str, project: &str, items: &[AgentPath]) -> String {
+    let folder = paths::name_of(project);
+    if items.len() > 1 {
+        format!("已在 {name} 中打开项目「{folder}」（{} 项）", items.len())
+    } else {
+        format!("已在 {name} 中打开项目「{folder}」")
+    }
+}
+
+/// T3 Code：用应用自带的 CLI（与应用 `t3` shim 相同的 Electron-as-Node 入口）执行
+/// `t3 app <项目目录>`；桌面端未运行时会先拉起，已在运行时把项目切到前台。
+fn launch_t3code(
+    name: &str,
+    app: &DesktopApp,
+    project: &str,
+    items: &[AgentPath],
+) -> Result<AgentLaunch, String> {
+    let resources = app.dir.join("resources");
+    let server_asar = resources.join("server.asar");
+    if !server_asar.is_file() {
+        return Err(format!(
+            "{name} 安装不完整：缺少 {}",
+            server_asar.display()
+        ));
+    }
+    let entry = server_asar
+        .join("apps")
+        .join("server")
+        .join("dist")
+        .join("bin.mjs");
+    let entry_text = entry.to_string_lossy().to_string();
+    let args = vec![entry_text.clone(), "app".to_string(), project.to_string()];
+    let home = env::var("T3CODE_HOME")
+        .ok()
+        .filter(|value| !value.trim().is_empty())
+        .or_else(|| {
+            env::var_os("USERPROFILE")
+                .map(|dir| PathBuf::from(dir).join(".t3").to_string_lossy().to_string())
+        })
+        .unwrap_or_default();
+    let cli_shim = env::var_os("USERPROFILE")
+        .map(|dir| PathBuf::from(dir).join(".t3").join("bin").join("t3.cmd"))
+        .filter(|path| path.is_file())
+        .map(|path| path.to_string_lossy().to_string())
+        .unwrap_or_else(|| entry_text.clone());
+    let mut envs: Vec<(&str, &str)> = vec![
+        ("ELECTRON_RUN_AS_NODE", "1"),
+        ("T3CODE_DESKTOP_CLI_LAUNCHER", "1"),
+        ("T3CODE_CLI_PATH", cli_shim.as_str()),
+    ];
+    if !home.is_empty() {
+        envs.push(("T3CODE_HOME", home.as_str()));
+    }
+    let exe = app.exe.to_string_lossy().to_string();
+    sysproc::spawn_detached_env(&exe, &args, Some(project), &envs)
+        .map_err(|e| format!("启动 {name} 失败：{e}"))?;
+    Ok(desktop_launch(
+        desktop_project_message(name, project, items),
+        display_command(&exe, &args),
+        project.to_string(),
+    ))
+}
+
+/// Orca：先 `orca open` 确保应用在运行，再注册项目（Git 仓库或文件夹工作区），
+/// 最后把选中的文件逐个作为标签页打开（最后一个 `--focus` 切到该项目）。
+fn launch_orca(
+    name: &str,
+    app: &DesktopApp,
+    project: &str,
+    items: &[AgentPath],
+) -> Result<AgentLaunch, String> {
+    let cli = orca_cli(app).ok_or_else(|| {
+        format!(
+            "未找到 Orca 命令行启动器（{}）。",
+            app.dir
+                .join("resources")
+                .join("bin")
+                .join("orca.exe")
+                .display()
+        )
+    })?;
+    let open_args: Vec<String> = vec!["open".into(), "--json".into()];
+    run_orca(&cli, &open_args, None, Duration::from_secs(60))
+        .map_err(|e| format!("启动 {name} 失败：{e}"))?;
+
+    let mut repo_kind = orca_repo_kind(Path::new(project));
+    let mut add_args = orca_repo_add_args(project, repo_kind);
+    if let Err(err) = run_orca(&cli, &add_args, None, Duration::from_secs(30)) {
+        if repo_kind == "git" && err.contains("Not a valid git repository") {
+            repo_kind = "folder";
+            add_args = orca_repo_add_args(project, repo_kind);
+            run_orca(&cli, &add_args, None, Duration::from_secs(30))
+                .map_err(|e| format!("在 {name} 中注册项目失败：{e}"))?;
+        } else {
+            return Err(format!("在 {name} 中注册项目失败：{err}"));
+        }
+    }
+    if repo_kind == "git" {
+        // 把窗口切到该项目；文件夹工作区暂不支持从 CLI 激活，失败不影响结果。
+        let activate = vec![
+            "worktree".to_string(),
+            "activate".to_string(),
+            "--worktree".to_string(),
+            format!("path:{project}"),
+            "--json".to_string(),
+        ];
+        let _ = run_orca(&cli, &activate, Some(project), Duration::from_secs(15));
+    }
+
+    let files: Vec<&AgentPath> = items.iter().filter(|item| !item.is_dir).collect();
+    for (index, file) in files.iter().enumerate() {
+        let mut args = vec![
+            "file".to_string(),
+            "open".to_string(),
+            file.path.clone(),
+        ];
+        if index + 1 == files.len() {
+            args.push("--focus".into());
+        }
+        args.push("--json".into());
+        let mut last_err = String::new();
+        let mut opened = false;
+        for attempt in 0..3 {
+            match run_orca(&cli, &args, Some(project), Duration::from_secs(30)) {
+                Ok(_) => {
+                    opened = true;
+                    break;
+                }
+                Err(err) => {
+                    last_err = err;
+                    if attempt < 2 && last_err.contains("renderer_unavailable") {
+                        std::thread::sleep(Duration::from_millis(600));
+                    } else {
+                        break;
+                    }
+                }
+            }
+        }
+        if !opened {
+            return Err(format!(
+                "在 {name} 中打开文件「{}」失败：{last_err}",
+                paths::name_of(&file.path)
+            ));
+        }
+    }
+
+    let folder = paths::name_of(project);
+    let message = if files.is_empty() {
+        desktop_project_message(name, project, items)
+    } else {
+        format!(
+            "已在 {name} 中打开项目「{folder}」，并打开 {} 个文件",
+            files.len()
+        )
+    };
+    Ok(desktop_launch(
+        message,
+        display_command(&cli, &add_args),
+        project.to_string(),
+    ))
+}
+
+fn orca_cli(app: &DesktopApp) -> Option<String> {
+    let bundled = app
+        .dir
+        .join("resources")
+        .join("bin")
+        .join("orca.exe");
+    if bundled.is_file() {
+        return Some(bundled.to_string_lossy().to_string());
+    }
+    let detector = Detector::new();
+    detector.resolve("orca")
+}
+
+/// Orca 注册项目时的工作区类型：目录本身是 Git 仓库（含 `.git` 文件的工作树）用 `git`，
+/// 其余（普通目录、多个仓库的父目录）用 `folder`。
+fn orca_repo_kind(project: &Path) -> &'static str {
+    if project.join(".git").exists() {
+        "git"
+    } else {
+        "folder"
+    }
+}
+
+fn orca_repo_add_args(project: &str, kind: &str) -> Vec<String> {
+    vec![
+        "repo".to_string(),
+        "add".to_string(),
+        "--path".to_string(),
+        project.to_string(),
+        "--kind".to_string(),
+        kind.to_string(),
+        "--json".to_string(),
+    ]
+}
+
+fn run_orca(
+    cli: &str,
+    args: &[String],
+    cwd: Option<&str>,
+    timeout: Duration,
+) -> Result<String, String> {
+    let output = sysproc::run_timeout(cli, args, cwd, timeout).map_err(|e| {
+        if e.kind() == std::io::ErrorKind::TimedOut {
+            format!("Orca 命令超时（{} 秒）", timeout.as_secs())
+        } else {
+            format!("无法运行 Orca CLI：{e}")
+        }
+    })?;
+    let stdout = String::from_utf8_lossy(&output.stdout).to_string();
+    if output.status.success() {
+        return Ok(stdout);
+    }
+    let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
+    if !stderr.is_empty() {
+        return Err(stderr);
+    }
+    if let Some(message) = json_error_message(&stdout) {
+        return Err(message);
+    }
+    let trimmed = stdout.trim();
+    if trimmed.is_empty() {
+        Err(format!(
+            "退出码 {}",
+            output.status.code().unwrap_or(-1)
+        ))
+    } else {
+        Err(trimmed.to_string())
+    }
+}
+
+fn json_error_message(text: &str) -> Option<String> {
+    let value: Value = serde_json::from_str(text.trim()).ok()?;
+    let error = value.get("error")?;
+    if let Some(message) = error.get("message").and_then(Value::as_str) {
+        if let Some(code) = error.get("code").and_then(Value::as_str) {
+            return Some(format!("{message}（{code}）"));
+        }
+        return Some(message.to_string());
+    }
+    error.as_str().map(str::to_string)
+}
+
+fn desktop_launch(message: String, command: String, cwd: String) -> AgentLaunch {
+    AgentLaunch {
+        ok: true,
+        message,
+        command,
+        mode: "desktop".into(),
+        title: String::new(),
+        cwd,
+        terminal_id: String::new(),
+        cols: 0,
+        rows: 0,
+        shell_name: String::new(),
+    }
 }
 
 fn launch_protocol(
@@ -1532,5 +2122,198 @@ mod tests {
         let many: Vec<String> = (0..=MAX_ATTACHMENTS).map(|i| format!("p{i}")).collect();
         let err = clean_paths(&many).unwrap_err();
         assert!(err.contains("最多"), "{err}");
+    }
+
+    fn temp_test_dir(prefix: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!(
+            "{prefix}-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_nanos())
+                .unwrap_or(0)
+        ));
+        fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    #[test]
+    fn builtin_desktop_apps_sit_between_workbuddy_and_cli_agents() {
+        let list = list_with(&Config::default());
+        let ids: Vec<&str> = list.iter().take(5).map(|a| a.id.as_str()).collect();
+        assert_eq!(
+            ids,
+            vec!["workbuddy", "workbuddy-ai", "paseo", "t3code", "orca"]
+        );
+        for id in ["paseo", "t3code", "orca"] {
+            let item = list.iter().find(|a| a.id == id).unwrap_or_else(|| panic!("缺少 {id}"));
+            assert_eq!(item.kind, "app", "{id}");
+        }
+        // 已安装的桌面应用排在协议 Agent 之后，命令行 Agent 之前。
+        let first_cli = list.iter().position(|a| a.kind == "cli").expect("cli agent");
+        let last_app = list
+            .iter()
+            .rposition(|a| matches!(a.id.as_str(), "paseo" | "t3code" | "orca"))
+            .expect("desktop app");
+        assert!(last_app < first_cli);
+    }
+
+    #[test]
+    fn find_exe_in_dir_prefers_known_names_and_skips_uninstaller() {
+        let dir = temp_test_dir("valise-agent-exe");
+        fs::write(dir.join("Uninstall Paseo.exe"), b"").unwrap();
+        fs::write(dir.join("helper.exe"), b"").unwrap();
+        // 只有非候选名 + 卸载器时，扫描目录选中非卸载 exe。
+        assert_eq!(
+            find_exe_in_dir(&dir, &["Paseo.exe"]),
+            Some(dir.join("helper.exe"))
+        );
+        // 候选名命中时优先使用候选名。
+        fs::write(dir.join("Paseo.exe"), b"").unwrap();
+        assert_eq!(
+            find_exe_in_dir(&dir, &["Paseo.exe"]),
+            Some(dir.join("Paseo.exe"))
+        );
+        // 只有卸载器时不误认安装。
+        let only_uninstall = temp_test_dir("valise-agent-uninstall");
+        fs::write(only_uninstall.join("Uninstall Orca.exe"), b"").unwrap();
+        assert_eq!(find_exe_in_dir(&only_uninstall, &["Orca.exe"]), None);
+        let _ = fs::remove_dir_all(&dir);
+        let _ = fs::remove_dir_all(&only_uninstall);
+    }
+
+    #[test]
+    fn exe_from_protocol_command_parses_quoted_and_bare_paths() {
+        assert_eq!(
+            exe_from_command(r#""C:\Program Files\T3 Code\T3 Code (Beta).exe" "%1""#).as_deref(),
+            Some(r"C:\Program Files\T3 Code\T3 Code (Beta).exe")
+        );
+        assert_eq!(
+            exe_from_command(r"C:\Users\me\Orca\Orca.exe %1").as_deref(),
+            Some(r"C:\Users\me\Orca\Orca.exe")
+        );
+        assert_eq!(exe_from_command("   "), None);
+    }
+
+    #[test]
+    fn orca_repo_kind_uses_git_for_repositories_and_folder_otherwise() {
+        let plain = temp_test_dir("valise-orca-folder");
+        assert_eq!(orca_repo_kind(&plain), "folder");
+        fs::create_dir(plain.join(".git")).unwrap();
+        assert_eq!(orca_repo_kind(&plain), "git");
+        let args = orca_repo_add_args(r"C:\work\demo", "folder");
+        assert_eq!(
+            args,
+            vec![
+                "repo",
+                "add",
+                "--path",
+                r"C:\work\demo",
+                "--kind",
+                "folder",
+                "--json"
+            ]
+        );
+        let _ = fs::remove_dir_all(&plain);
+    }
+
+    #[test]
+    fn desktop_project_cwd_requires_one_project_directory() {
+        let cross = vec![
+            AgentPath {
+                path: r"C:\a\a.ts".into(),
+                is_dir: false,
+            },
+            AgentPath {
+                path: r"D:\b\b.ts".into(),
+                is_dir: false,
+            },
+        ];
+        let err = desktop_project_cwd("Paseo", &cross).unwrap_err();
+        assert!(err.contains("不在同一目录"), "{err}");
+
+        let folder = vec![AgentPath {
+            path: r"D:\proj\app".into(),
+            is_dir: true,
+        }];
+        assert_eq!(
+            desktop_project_cwd("Paseo", &folder).as_deref(),
+            Ok(r"D:\proj\app")
+        );
+
+        let root = vec![AgentPath {
+            path: r"C:\".into(),
+            is_dir: true,
+        }];
+        let err = desktop_project_cwd("Paseo", &root).unwrap_err();
+        assert!(err.contains("磁盘根目录"), "{err}");
+    }
+
+    #[test]
+    fn custom_app_agents_report_kind_and_missing_commands() {
+        let dir = temp_test_dir("valise-custom-app");
+        let exe = dir.join("Fake App.exe");
+        fs::write(&exe, b"").unwrap();
+        let mut cfg = Config::default();
+        cfg.agents.push(CustomAgent {
+            id: "fake".into(),
+            name: "Fake App".into(),
+            kind: "app".into(),
+            command: exe.to_string_lossy().to_string(),
+            args: "{cwd}".into(),
+            enabled: true,
+        });
+        cfg.agents.push(CustomAgent {
+            id: "missing".into(),
+            name: "Missing App".into(),
+            kind: "APP".into(),
+            command: "valise-definitely-missing-app.exe".into(),
+            args: String::new(),
+            enabled: true,
+        });
+        let list = list_with(&cfg);
+        let fake = list.iter().find(|a| a.id == "custom:fake").unwrap();
+        assert_eq!(fake.kind, "app");
+        assert!(fake.installed);
+        assert!(fake.custom);
+        let missing = list.iter().find(|a| a.id == "custom:missing").unwrap();
+        assert_eq!(missing.kind, "app");
+        assert!(!missing.installed);
+        assert!(missing.detail.contains("未找到命令"), "{}", missing.detail);
+        let err = send_custom(
+            cfg.agents.last().unwrap(),
+            &[AgentPath {
+                path: dir.to_string_lossy().to_string(),
+                is_dir: true,
+            }],
+        )
+        .unwrap_err();
+        assert!(err.contains("未找到"), "{err}");
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn send_custom_app_spawns_detached_with_expanded_args() {
+        let base = temp_test_dir("valise-custom-app-send");
+        let file = base.join("a.ts");
+        fs::write(&file, b"x").unwrap();
+        let custom = CustomAgent {
+            id: "cmd".into(),
+            name: "Fake Desktop App".into(),
+            kind: "app".into(),
+            command: "cmd.exe".into(),
+            args: "/D /C exit 0".into(),
+            enabled: true,
+        };
+        let items = vec![AgentPath {
+            path: file.to_string_lossy().to_string(),
+            is_dir: false,
+        }];
+        let launch = send_custom(&custom, &items).expect("启动自定义桌面应用");
+        assert_eq!(launch.mode, "desktop");
+        assert_eq!(launch.cwd.to_lowercase(), base.to_string_lossy().to_lowercase());
+        assert!(launch.message.contains("Fake Desktop App"), "{}", launch.message);
+        assert!(launch.command.to_lowercase().contains("cmd.exe"), "{}", launch.command);
+        let _ = fs::remove_dir_all(&base);
     }
 }

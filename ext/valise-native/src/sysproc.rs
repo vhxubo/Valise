@@ -11,6 +11,7 @@
 //!   重新加引号 + `\"` 转义会让它解析错，必须原样透传。
 
 use std::process::{Command, Output, Stdio};
+use std::time::{Duration, Instant};
 
 #[cfg(windows)]
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
@@ -53,6 +54,40 @@ pub fn run_in(cwd: &str, program: &str, args: &[String]) -> std::io::Result<Outp
     cmd.output()
 }
 
+/// 运行并等待，带超时（桌面 Agent 启动器可能等待应用就绪）；超时会结束子进程并返回 `TimedOut`。
+pub fn run_timeout(
+    program: &str,
+    args: &[String],
+    cwd: Option<&str>,
+    timeout: Duration,
+) -> std::io::Result<Output> {
+    let mut cmd = Command::new(program);
+    cmd.args(args)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    if let Some(dir) = cwd {
+        cmd.current_dir(dir);
+    }
+    hide_console(&mut cmd);
+    let mut child = cmd.spawn()?;
+    let deadline = Instant::now() + timeout;
+    loop {
+        if child.try_wait()?.is_some() {
+            return child.wait_with_output();
+        }
+        if Instant::now() >= deadline {
+            let _ = child.kill();
+            let _ = child.wait();
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::TimedOut,
+                format!("等待命令超过 {} 秒", timeout.as_secs()),
+            ));
+        }
+        std::thread::sleep(Duration::from_millis(25));
+    }
+}
+
 /// 启动一个自带窗口的控制台程序（`powershell -NoExit`），不等待。
 ///
 /// 不设 `CREATE_NO_WINDOW`（否则窗口被隐藏），也不碰 stdio（继承即可，
@@ -86,11 +121,34 @@ pub fn spawn_window_in(program: &str, args: &[String], cwd: &str) -> std::io::Re
 /// 启动一个 GUI 程序并立即返回（不等待、不分配控制台、不继承标准流）。
 /// 用于把 URL 作为参数交给 Agent 桌面端启动器。
 pub fn spawn_detached(program: &str, args: &[String]) -> std::io::Result<()> {
+    spawn_detached_env(program, args, None, &[])
+}
+
+/// 同 `spawn_detached`，但指定工作目录（桌面 Agent 应用按 cwd 识别项目时使用）。
+pub fn spawn_detached_in(program: &str, args: &[String], cwd: &str) -> std::io::Result<()> {
+    spawn_detached_env(program, args, Some(cwd), &[])
+}
+
+/// 同 `spawn_detached`，可附带工作目录与环境变量（如 T3 Code 的 Electron-as-Node 入口）。
+pub fn spawn_detached_env(
+    program: &str,
+    args: &[String],
+    cwd: Option<&str>,
+    envs: &[(&str, &str)],
+) -> std::io::Result<()> {
     let mut cmd = Command::new(program);
     cmd.args(args)
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null());
+    if let Some(dir) = cwd {
+        if !dir.is_empty() {
+            cmd.current_dir(dir);
+        }
+    }
+    for (key, value) in envs {
+        cmd.env(key, value);
+    }
     cmd.spawn().map(|_| ())
 }
 
