@@ -572,6 +572,27 @@ pub struct VcsRepoInfo {
     pub root_name: String,
 }
 
+/// 一个本地路径解析出的远程仓库浏览地址。
+/// 由 `remote_link` 填充：git 用 remote URL + 分支拼出平台链接；svn 直接用 `svn info` 的 URL。
+#[derive(Debug, Clone, Serialize, Deserialize, JsObject)]
+#[serde(rename_all = "camelCase")]
+pub struct RemoteLinkInfo {
+    /// 是否成功解析出远程地址（失败时其余字段为空，`message` 给出原因）。
+    pub available: bool,
+    /// 仓库主页的浏览地址（`https://host/owner/repo` / svn 仓库根 URL）。
+    pub repo_url: String,
+    /// 该文件 / 文件夹对应的远程地址（git: blob / tree 链接；svn: 该项 URL）。
+    pub target_url: String,
+    /// 当前分支（git）；svn 为空。
+    pub branch: String,
+    /// 平台标识：`github` / `gitlab` / `bitbucket` / `generic` / `svn`。
+    pub provider: String,
+    /// 原始远端地址（`git remote get-url` 的结果；svn 为该项 URL）。
+    pub raw_remote: String,
+    /// 不可用时的原因 / 提示。
+    pub message: String,
+}
+
 /// 一条文件变更（工作区状态里的一个文件，或某次提交 / 修订改动的一个文件）。
 #[derive(Debug, Clone, JsObject)]
 pub struct VcsChange {

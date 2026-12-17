@@ -13,7 +13,9 @@ import {
   config,
   copyPath,
   copyText,
+  dragOutPaths,
   handleVcsAction,
+  isDragOut,
   isVcsCommitSelected,
   isVcsSelected,
   isVcsStatusActive,
@@ -65,6 +67,7 @@ import {
 } from "../store";
 import { cls, fileNameOf, formatElapsed, isDoubleClick, shortPath } from "../ui";
 import { AgentMenu } from "./AgentMenu";
+import { RemoteMenu } from "./RemoteMenu";
 import { FileIcon } from "./FileIcon";
 import { GLYPH, IconButton } from "./IconButton";
 import {
@@ -185,6 +188,12 @@ function ChangeRow(props: { change: () => VcsChange; guides?: number }) {
                 : "border-transparent hover:bg-accent/60 active:bg-accent/80",
             )}
             style={{ minWidth: 0 }}
+            // 横向拖动 = 把路径文本放到剪贴板，供拖出到外部程序粘贴；
+            // 竖向滚动与单击 / 双击 / 右键保持原有行为。
+            panActivation={{ activeOffsetX: 24, failOffsetY: 16 }}
+            onPanEnd={(e) => {
+              if (isDragOut(e)) void dragOutPaths([c().path]);
+            }}
             onPress={(e) => {
               if (isDoubleClick(pressState, rowKey(), e.clickCount)) {
                 openVcsChange(c());
@@ -228,6 +237,7 @@ function ChangeRow(props: { change: () => VcsChange; guides?: number }) {
     >
       {!c().commitId ? <MenuSection title="协作" /> : null}
       {!c().commitId ? <AgentMenu itemClass={ITEM} paths={() => [c().path]} /> : null}
+      <RemoteMenu itemClass={ITEM} path={() => c().path} />
       {rowActions().length > 0 ? <MenuSection title="版本控制" /> : null}
       <Each of={rowActions()}>
         {(item) => (
@@ -346,6 +356,7 @@ function ChangeTreeDirRow(props: { node: () => ChangeTreeRow }) {
     <ContextMenu popupClass={POPUP} onClose={later.flush} trigger={row}>
       <MenuSection title="协作" />
       <AgentMenu itemClass={ITEM} paths={() => [n().path]} />
+      <RemoteMenu itemClass={ITEM} path={() => n().path} isDir={() => true} />
       <MenuSection title="打开" />
       <MenuItem class={ITEM} onSelect={() => openInPowerShell(n().path)}>
         <Text class="text-(length:--z-12)">PowerShell 打开</Text>
@@ -512,6 +523,7 @@ function WorktreeList() {
               >
                 <MenuSection title="协作" />
                 <AgentMenu itemClass={ITEM} paths={() => [s().rootPath]} />
+                <RemoteMenu itemClass={ITEM} path={() => s().rootPath} isDir={() => true} />
                 <MenuSection title="打开" />
                 <MenuItem class={ITEM} onSelect={() => openPath(s().rootPath)}>
                   <Text class="text-(length:--z-12)">打开（资源管理器）</Text>

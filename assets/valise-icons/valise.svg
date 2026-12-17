@@ -1,0 +1,36 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256" fill="none">
+  <defs>
+    <linearGradient id="bgBack" x1="36" y1="56" x2="220" y2="216" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#1E3A8A"/>
+      <stop offset="100%" stop-color="#0F172A"/>
+    </linearGradient>
+    <linearGradient id="folderFront" x1="28" y1="104" x2="228" y2="224" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#60A5FA"/>
+      <stop offset="50%" stop-color="#3B82F6"/>
+      <stop offset="100%" stop-color="#1D4ED8"/>
+    </linearGradient>
+    <linearGradient id="handleGrad" x1="88" y1="24" x2="168" y2="56" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#93C5FD"/>
+      <stop offset="50%" stop-color="#3B82F6"/>
+      <stop offset="100%" stop-color="#1E40AF"/>
+    </linearGradient>
+    <linearGradient id="lensGrad" x1="138" y1="138" x2="194" y2="194" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#BAE6FD" stop-opacity="0.7"/>
+      <stop offset="100%" stop-color="#38BDF8" stop-opacity="0.25"/>
+    </linearGradient>
+  </defs>
+  <!-- Briefcase Handle -->
+  <path d="M92 56V38C92 31.3726 97.3726 26 104 26H152C158.627 26 164 31.3726 164 38V56" stroke="url(#handleGrad)" stroke-width="12" stroke-linecap="round"/>
+  <rect x="82" y="48" width="20" height="10" rx="4" fill="#93C5FD"/>
+  <rect x="154" y="48" width="20" height="10" rx="4" fill="#93C5FD"/>
+  <!-- Back Shell / Terminal Window -->
+  <rect x="34" y="56" width="188" height="164" rx="22" fill="url(#bgBack)" stroke="#3B82F6" stroke-width="4"/>
+  <!-- Terminal Prompt >_ -->
+  <path d="M64 88L84 104L64 120" stroke="#67E8F9" stroke-width="10" stroke-linecap="round" stroke-linejoin="round"/>
+  <line x1="94" y1="120" x2="118" y2="120" stroke="#67E8F9" stroke-width="10" stroke-linecap="round"/>
+  <!-- Front Folder Pocket -->
+  <path d="M26 122C26 113.163 33.1634 106 42 106H104C110.2 106 115.8 103.1 119.5 98.2L126.5 89.8C130.2 84.9 135.8 82 142 82H214C222.837 82 230 89.1634 230 98V200C230 213.255 219.255 224 206 224H50C36.7452 224 26 213.255 26 200V122Z" fill="url(#folderFront)" fill-opacity="0.92" stroke="#93C5FD" stroke-width="3"/>
+  <!-- Magnifying Glass -->
+  <circle cx="164" cy="162" r="30" fill="url(#lensGrad)" stroke="#E0F2FE" stroke-width="9"/>
+  <line x1="186" y1="184" x2="208" y2="206" stroke="#7DD3FC" stroke-width="12" stroke-linecap="round"/>
+</svg>

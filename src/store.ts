@@ -2562,6 +2562,62 @@ export async function copyText(text: string, label = "已复制") {
   }
 }
 
+// ---- 远程仓库地址（复制仓库 / 文件地址、浏览器打开） ------------------------
+
+type RemoteLinkInfo = import("valise-native").RemoteLinkInfo;
+
+/** 远程地址短期缓存：同一路径在 60 秒内不重复跑 git/svn。 */
+const remoteLinkCache = new Map<string, { at: number; info: RemoteLinkInfo }>();
+
+/** 解析某个本地路径的远程仓库地址，带短期缓存。 */
+async function resolveRemoteLink(path: string, isDir: boolean): Promise<RemoteLinkInfo> {
+  const key = `${isDir ? "d" : "f"}|${path.toLowerCase()}`;
+  const hit = remoteLinkCache.get(key);
+  if (hit && Date.now() - hit.at < 60_000) return hit.info;
+  const info = await Valise.remoteLink(path, isDir);
+  remoteLinkCache.set(key, { at: Date.now(), info });
+  return info;
+}
+
+/** 解析后执行远程动作；不可用时给出可读提示。 */
+async function withRemoteLink(
+  path: string,
+  isDir: boolean,
+  action: (info: RemoteLinkInfo) => void,
+) {
+  try {
+    const info = await resolveRemoteLink(path, isDir);
+    if (info.available) action(info);
+    else toast(info.message || "当前路径没有可访问的远程仓库地址", "error");
+  } catch (e) {
+    alert("解析远程地址失败", errText(e));
+  }
+}
+
+/** 复制远程仓库地址（仓库主页）。 */
+export function copyRemoteRepoUrl(path: string, isDir: boolean) {
+  void withRemoteLink(path, isDir, (info) => copyText(info.repoUrl, "已复制仓库地址"));
+}
+
+/** 复制远程文件 / 文件夹地址（blob / tree 链接）。 */
+export function copyRemoteFileUrl(path: string, isDir: boolean) {
+  void withRemoteLink(path, isDir, (info) => copyText(info.targetUrl, "已复制文件远程地址"));
+}
+
+/** 用系统默认浏览器打开远程文件 / 文件夹地址。 */
+export async function openRemoteUrl(path: string, isDir: boolean) {
+  await withRemoteLink(path, isDir, (info) => {
+    void (async () => {
+      try {
+        const r = await Valise.openUrl(info.targetUrl);
+        toast(r.message, r.ok ? "info" : "error");
+      } catch (e) {
+        alert("打开远程地址失败", errText(e));
+      }
+    })();
+  });
+}
+
 // ---- 变更写操作（暂存 / 取消暂存 / 丢弃 / 删除 / 提交） ----------------------
 
 /** 正在执行中的变更操作（用于 diff 头部按钮禁用与「暂存中…」文案）。 */
@@ -2966,6 +3022,35 @@ export async function copyPath(path: string) {
   } catch (e) {
     alert("复制失败", errText(e));
   }
+}
+
+/**
+ * 从文件 / 文件夹行「拖出」：把路径文本写进系统剪贴板，供粘贴到外部程序。
+ * 水平拖动超过阈值即触发；垂直方向交给列表滚动，单击 / 双击 / 右键不受影响。
+ * 多选行把整组路径一次写出（每行一个），与「发送到 Agent」的取路径规则一致。
+ */
+export async function dragOutPaths(paths: string[]) {
+  const unique = dedupePaths(paths.filter((p) => !!p));
+  if (unique.length === 0) return;
+  const text = unique.join("\r\n");
+  const result = await Clipboard.writeText(text);
+  if (result === "failed") {
+    toast("写入剪贴板失败，请右键复制路径", "error");
+    return;
+  }
+  toast(
+    unique.length > 1
+      ? `已复制 ${unique.length} 个路径，可粘贴到外部`
+      : "路径已复制，可粘贴到外部",
+  );
+}
+
+/** 水平拖动是否达到「拖出」阈值（略大于 pan 的激活距离，避免误触）。 */
+export function isDragOut(e: { cancelled: boolean; translation: { x: number; y: number } }): boolean {
+  if (e.cancelled) return false;
+  const { x, y } = e.translation;
+  // 以水平为主，且距离够远：避免竖向滚动或轻微抖动被当成拖出。
+  return Math.abs(x) >= 24 && Math.abs(x) > Math.abs(y) * 1.2;
 }
 
 export async function reveal(path: string) {

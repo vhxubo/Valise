@@ -1,10 +1,12 @@
 /** 系统托盘与后台运行。
  *
  * 关闭主窗口只把它隐藏，进程继续跑；托盘图标可唤回窗口或彻底退出。
- * 托盘图标由 nsh 的 `nsh/desktop` 提供， Windows 通知区域显示应用图标。
+ * 托盘图标由 nsh 的 `nsh/desktop` 提供，使用单色 SVG 模板图标（随系统主题变色）。
  */
 
 import { Application, Tray, Window } from "nsh/desktop";
+
+import trayIcon from "../assets/valise-icons/valise-mono.svg";
 
 import { refreshCurrentList } from "./store";
 
@@ -42,6 +44,8 @@ export function setupTray() {
   Application.on("reopen", () => showMainWindow());
 
   Tray.set({
+    // 单色 SVG 作为 template icon，颜色随 Windows 任务栏文字色切换。
+    icon: trayIcon,
     tooltip: "Valise — 本地项目搜索",
     onClick: () => showMainWindow(),
     menu: [

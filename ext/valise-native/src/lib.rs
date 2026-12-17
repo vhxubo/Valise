@@ -31,6 +31,7 @@ mod node_runtime;
 mod paths;
 mod picker;
 mod preview;
+mod remote;
 mod replace;
 mod repos;
 mod search;
@@ -389,6 +390,30 @@ impl Valise {
         repo_root: String,
     ) -> Result<ActionOutcome, String> {
         off(move || vcs::push(&repo_kind, &repo_root)).await
+    }
+
+    /// 把一个本地文件 / 文件夹路径解析为远程仓库浏览地址：仓库主页 + 该项的
+    /// blob / tree（git）或 URL（svn）链接，供「复制远程地址 / 浏览器打开」使用。
+    /// 不在仓库中或没有远端时返回 `available = false` 并带原因。
+    pub async fn remote_link(path: String, is_dir: bool) -> Result<RemoteLinkInfo, String> {
+        off(move || Ok(remote::remote_link(&path, is_dir))).await
+    }
+
+    /// 用系统默认浏览器打开一个 URL（https / http 等协议）。
+    pub async fn open_url(url: String) -> Result<ActionOutcome, String> {
+        off(move || match shell::open_url(&url) {
+            Ok(()) => Ok(ActionOutcome {
+                ok: true,
+                message: format!("已在浏览器中打开：{url}"),
+                command: format!("ShellExecute(open) {url}"),
+            }),
+            Err(e) => Ok(ActionOutcome {
+                ok: false,
+                message: e,
+                command: format!("ShellExecute(open) {url}"),
+            }),
+        })
+        .await
     }
 
     /// 按配置打开文件（winc / 系统默认程序），文件夹交给资源管理器。

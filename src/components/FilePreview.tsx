@@ -23,9 +23,11 @@ import {
   browseUp,
   closePreview,
   copyPath,
+  dragOutPaths,
   imageZoom,
   imageZoomFromWheel,
   imageZoomLabel,
+  isDragOut,
   isMarkdownPreview,
   markdownViewMode,
   mode,
@@ -44,6 +46,7 @@ import {
 import { cls, fileNameOf, formatBytes, isDoubleClick } from "../ui";
 import { formatTimestamp } from "../vcs";
 import { AgentMenu } from "./AgentMenu";
+import { RemoteMenu } from "./RemoteMenu";
 import { FileIcon, FolderIcon } from "./FileIcon";
 import { GLYPH, IconButton } from "./IconButton";
 import {
@@ -229,6 +232,11 @@ function DirEntryRow(props: {
           : "hover:bg-accent/60 active:bg-accent/80",
       )}
       style={{ minWidth: 0 }}
+      // 横向拖动 = 把路径文本放到剪贴板，供拖出到外部程序粘贴。
+      panActivation={{ activeOffsetX: 24, failOffsetY: 16 }}
+      onPanEnd={(ev) => {
+        if (isDragOut(ev)) void dragOutPaths([e().path]);
+      }}
       onPress={(ev) => {
         const entry = e();
         if (isDoubleClick(dirClick, entry.path, ev.clickCount)) {
@@ -276,6 +284,7 @@ function DirEntryRow(props: {
     >
       <MenuSection title="协作" />
       <AgentMenu itemClass={DIR_MENU_ITEM} paths={() => [e().path]} />
+      <RemoteMenu itemClass={DIR_MENU_ITEM} path={() => e().path} isDir={() => e().isDir} />
       <MenuSection title="打开" />
       <MenuAction
         itemClass={DIR_MENU_ITEM}
@@ -764,6 +773,7 @@ export function FileContentPane() {
       >
         <MenuSection title="协作" />
         <AgentMenu itemClass={DIR_MENU_ITEM} paths={() => [t()?.path ?? ""]} />
+        <RemoteMenu itemClass={DIR_MENU_ITEM} path={() => t()?.path ?? ""} />
         <MenuSection title="打开" />
         <MenuAction
           itemClass={DIR_MENU_ITEM}

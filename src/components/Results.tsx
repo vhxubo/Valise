@@ -18,9 +18,11 @@ import {
   collapsed,
   config,
   copyPath,
+  dragOutPaths,
   elapsed,
   ensureRowSelected,
   errorText,
+  isDragOut,
   expandAll,
   expandAllTree,
   expandAllVcsCommits,
@@ -87,6 +89,7 @@ import {
 } from "../ui";
 import { formatTimestamp } from "../vcs";
 import { AgentMenu } from "./AgentMenu";
+import { RemoteMenu } from "./RemoteMenu";
 import {
   CopyMoreMenu,
   CustomMenusMenu,
@@ -199,6 +202,12 @@ function ResultRow(props: { row: () => Row; guides?: number; recent?: boolean })
                 : "border-transparent hover:bg-accent/60 active:bg-accent/80",
             )}
             style={{ minWidth: 0 }}
+            // 水平拖动 = 把路径文本放到剪贴板，供拖出到外部程序粘贴；
+            // panActivation 让水平位移优先于竖向滚动，单击 / 双击 / 右键仍走各自逻辑。
+            panActivation={{ activeOffsetX: 24, failOffsetY: 16 }}
+            onPanEnd={(e) => {
+              if (isDragOut(e)) void dragOutPaths(agentPaths());
+            }}
             onPress={(e) => {
               // 双击 = 按配置打开：多选时把选中的文件一起打开到 winc，否则只开这一行。
               if (isDoubleClick(pressState, r().key, e.clickCount)) {
@@ -254,6 +263,7 @@ function ResultRow(props: { row: () => Row; guides?: number; recent?: boolean })
     >
       <MenuSection title="协作" />
       <AgentMenu itemClass={ITEM} paths={agentPaths} />
+      <RemoteMenu itemClass={ITEM} path={() => r().path} />
       <MenuSection title="打开" />
       <MenuItem class={ITEM} onSelect={() => openRow(r())}>
         <Text class="text-(length:--z-12)">

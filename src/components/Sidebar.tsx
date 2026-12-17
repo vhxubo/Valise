@@ -18,12 +18,14 @@ import {
   copyPath,
   copyText,
   createGroup,
+  dragOutPaths,
   deleteGroup,
   dragFolderId,
   dragGroup,
   dragGroupId,
   dropFolderIndex,
   expandAllGroups,
+  isDragOut,
   folderTreeRows,
   isAllGroups,
   moveFolder,
@@ -48,6 +50,7 @@ import {
 import { cls, isDoubleClick, pathTail } from "../ui";
 import { openFolderTerminal } from "../terminal";
 import { AgentMenu } from "./AgentMenu";
+import { RemoteMenu } from "./RemoteMenu";
 import { FolderIcon, GroupIcon } from "./FileIcon";
 import { GLYPH, IconBadge, IconButton } from "./IconButton";
 import {
@@ -209,6 +212,12 @@ function FolderRow(props: { row: () => FolderTreeRow; group: () => Group }) {
                 ? "border-primary/50 bg-primary/15"
                 : "border-transparent hover:bg-accent/70",
           )}
+          // 横向拖动 = 把文件夹路径文本放到剪贴板，供拖出到外部程序粘贴。
+          // 与竖向排序把手方向互补；单击 / 双击 / 右键不受影响。
+          panActivation={{ activeOffsetX: 24, failOffsetY: 16 }}
+          onPanEnd={(e) => {
+            if (isDragOut(e)) void dragOutPaths(agentPaths());
+          }}
           onPress={(e) => {
             if (isDoubleClick(pressState, f().id, e.clickCount)) {
               // 双击 = 打开该文件夹的右侧预览（浏览态），不再拉起外部编辑器 / 资源管理器。
@@ -327,6 +336,7 @@ function FolderRow(props: { row: () => FolderTreeRow; group: () => Group }) {
     >
       <MenuSection title="协作" />
       <AgentMenu itemClass={ITEM} paths={agentPaths} />
+      <RemoteMenu itemClass={ITEM} path={() => f().path} isDir={() => true} />
       <MenuSection title="打开" />
       <MenuItem class={ITEM} onSelect={() => openPath(f().path)}>
         <MenuLabel text="打开（资源管理器）" />
