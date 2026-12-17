@@ -24,6 +24,7 @@ import {
   openVcsChange,
   pushVcs,
   query,
+  setPaletteInput,
   reveal,
   selectAllFolders,
   selectAllVcsCommit,
@@ -1085,7 +1086,7 @@ export function VcsView() {
             size={10}
             tone="primary"
             class="shrink-0 rounded-full bg-primary/10 px-(--z-6) hover:bg-primary/15 active:bg-primary/20"
-            onPress={() => query.set("")}
+            onPress={() => setPaletteInput("")}
           />
         ) : null}
         {vcsTab() === "worktree" && vcsPushRepos().length > 0 ? (

@@ -54,6 +54,7 @@ import {
   searchTreeRows,
   sections,
   selectRow,
+  setPaletteInput,
   selectedFileCount,
   selectedKeys,
   setPreviewWidth,
@@ -427,7 +428,7 @@ function ExampleChip(props: { text: string }) {
     <View
       class="rounded-full border border-border bg-card px-(--z-8) py-(--z-2) hover:border-primary/40 hover:bg-primary/5 active:bg-primary/10"
       onPress={() => {
-        query.set(props.text);
+        setPaletteInput(props.text);
         runSearch();
       }}
     >

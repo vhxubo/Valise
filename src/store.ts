@@ -136,6 +136,8 @@ export const tools = signal<ToolStatus | null>(null);
 /** 右键「发送到 Agent」可用的桌面 Agent（Rust 侧按 WorkBuddy → WorkBuddy AI 顺序返回）。 */
 export const agents = signal<AgentInfo[]>([]);
 export const query = signal("");
+/** 标题栏命令面板的原始输入（可带 `f ` / `t ` / `v ` 模式前缀或 `>` 命令前缀）；`query` 始终是解析后的有效搜索词。 */
+export const paletteInput = signal("");
 export const mode = signal<SearchMode>("vcs");
 export const groupMode = signal<GroupMode>("root");
 /** 当前展示方式（启动时取设置里的默认值，工具条可随时切换）。 */
@@ -834,6 +836,7 @@ export async function openFolderBrowse(folderId: string, path: string) {
     return;
   }
   query.set("");
+  paletteInput.set("");
   resetReplace();
   searchSeq += 1;
   loading.set(false);
@@ -1089,6 +1092,7 @@ export function returnToBrowse() {
   loading.set(false);
   searchActive.set(false);
   query.set("");
+  paletteInput.set("");
   resetReplace();
   clearRowSelection();
   clearBrowseChild();
@@ -1107,6 +1111,7 @@ export function clearSearch() {
   searchSeq += 1;
   loading.set(false);
   query.set("");
+  paletteInput.set("");
   resetReplace();
   if (mode() === "vcs") return;
   if (!searchActive()) return;
@@ -1274,6 +1279,65 @@ export function cancelSearch() {
   toast("已取消");
 }
 
+/** 模式前缀：`f ` 文件名 / `t ` 文本 / `v ` 变更；`>` 进入命令列表。 */
+const PALETTE_SIGIL: Record<string, SearchMode> = { f: "files", t: "text", v: "vcs" };
+
+export interface PaletteParse {
+  kind: "search" | "command";
+  /** 解析后的有效模式（命令输入时沿用当前模式）。 */
+  mode: SearchMode;
+  /** 有效搜索词（命令输入时为 `>` 后面的命令查询）。 */
+  text: string;
+  /** 是否显式写了模式前缀。 */
+  explicit: boolean;
+}
+
+/**
+ * 解析命令面板输入：
+ * - `>xxx` → 命令列表查询；
+ * - `f ` / `f:` / `t ` / `t:` / `v ` / `v:` → 指定搜索模式（前缀后紧跟分隔符，避免误伤 `foo` 这类普通词）；
+ * - 其它 → 当前模式的普通搜索词。
+ */
+export function parsePaletteInput(raw: string, currentMode: SearchMode = mode()): PaletteParse {
+  if (raw.startsWith(">")) {
+    return { kind: "command", mode: currentMode, text: raw.slice(1).trim(), explicit: false };
+  }
+  const m = /^([ftv])(?:\s+|[:：]\s*)([\s\S]*)$/i.exec(raw);
+  if (m) {
+    const target = PALETTE_SIGIL[m[1].toLowerCase()];
+    return { kind: "search", mode: target, text: m[2].trim(), explicit: true };
+  }
+  return { kind: "search", mode: currentMode, text: raw.trim(), explicit: false };
+}
+
+/** 输入框文本变化：写入原始输入，并把有效搜索词同步到 `query`（保持变更筛选实时生效）。 */
+export function setPaletteInput(raw: string) {
+  paletteInput.set(raw);
+  const p = parsePaletteInput(raw);
+  if (p.kind === "search" && p.mode === mode()) query.set(p.text);
+}
+
+/** 提交输入框：按前缀切到目标模式并执行搜索（变更模式等价于按筛选词刷新）。 */
+export async function submitPaletteInput(): Promise<void> {
+  const raw = paletteInput();
+  const p = parsePaletteInput(raw);
+  if (p.kind !== "search") return;
+  if (p.mode !== mode()) {
+    switchMode(p.mode);
+    query.set(p.text);
+    // 只写前缀不带词（如 `t `）：仅切换模式，停在该模式的默认视图，不弹空搜索提示。
+    if (!p.text) {
+      paletteInput.set("");
+      return;
+    }
+    // switchMode 会清空输入框，这里把用户写的原始输入（含前缀）放回去。
+    paletteInput.set(raw);
+  } else {
+    query.set(p.text);
+  }
+  await runSearch();
+}
+
 export async function runSearch() {
   // 变更模式下「搜索」按钮 / 回车 = 刷新（输入框只用来筛选当前列表）。
   if (mode() === "vcs") {
@@ -1351,6 +1415,7 @@ export function switchMode(next: SearchMode) {
   treeCollapsed.set({});
   searchActive.set(false);
   query.set("");
+  paletteInput.set("");
   resetReplace();
   clearRowSelection();
   vcsSelected.set(null);

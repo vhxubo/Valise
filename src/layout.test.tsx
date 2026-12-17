@@ -51,13 +51,15 @@ test("标题栏承载模式切换、搜索框与右侧功能入口", async () =>
     expect(l.y).toBeGreaterThanOrEqual(bar.y - 2);
     expect(l.y + l.height).toBeLessThanOrEqual(bar.y + bar.height + 2);
   }
-  // 从左到右依次排开：搜索胶囊定宽居中，两侧空出对称的标题栏空白用于拖动窗口。
+  // 从左到右依次排开：模式切换已内嵌进搜索胶囊，胶囊定宽居中，两侧空出对称的标题栏空白用于拖动窗口。
   expect(seg.x).toBeGreaterThan(toggle.x + toggle.width - 2);
   expect(input.x).toBeGreaterThan(seg.x + seg.width - 2);
   expect(input.width).toBeGreaterThan(200);
-  expect(input.width).toBeLessThanOrEqual(350);
+  expect(input.width).toBeLessThanOrEqual(400);
   const capsule = app.layout("id:search-bar")!;
-  expect(capsule.width).toBeLessThanOrEqual(380);
+  expect(capsule.width).toBeLessThanOrEqual(440);
+  expect(seg.x).toBeGreaterThanOrEqual(capsule.x - 2);
+  expect(seg.x + seg.width).toBeLessThanOrEqual(input.x + 2);
   expect(Math.abs(capsule.x + capsule.width / 2 - (bar.x + bar.width / 2))).toBeLessThan(100);
   expect(button.x).toBeGreaterThan(input.x + input.width - 2);
   expect(settings.x).toBeGreaterThan(button.x + button.width - 2);
