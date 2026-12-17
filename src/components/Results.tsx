@@ -10,7 +10,6 @@ import {
   askTrashPath,
   browseDirPath,
   cancelSearch,
-  clearFolderSelection,
   clearRowSelection,
   closePreview,
   collapseAll,
@@ -69,11 +68,8 @@ import {
   switchVcsTab,
   toggleReplaceBar,
   toggleTreeCollapsed,
-  toolReady,
-  tools,
   truncated,
   vcsHistoryLimit,
-  vcsScopeReady,
   vcsTab,
   vcsTreeCollapsibleKeys,
   vcsVisibleCommits,
@@ -99,7 +95,7 @@ import {
   useMenuLater,
 } from "./Menus";
 import { FileIcon, FolderIcon } from "./FileIcon";
-import { GLYPH, IconBadge, IconButton } from "./IconButton";
+import { GLYPH, IconButton } from "./IconButton";
 import { ChildDirPane, DirBrowsePane, FileContentPane } from "./FilePreview";
 import { TreeGuides } from "./Tree";
 import { VcsView } from "./VcsPane";
@@ -536,15 +532,6 @@ function RecentPane() {
 }
 
 export function SearchPane() {
-  const modeHint = () =>
-    mode() === "files"
-      ? "fd · 文件名 / 通配符"
-      : mode() === "text"
-        ? "rg · 文本内容"
-        : vcsTab() === "worktree"
-          ? "git / svn · 工作区状态"
-          : "git / svn · 历史修改记录";
-
   return (
     <View testID="search-pane" class="bg-background" style={{ flex: 1, minWidth: 0, minHeight: 0 }}>
       {/* 主区域头部：只剩一行上下文工具条（模式 / 输入框 / 搜索按钮已移到标题栏） */}
@@ -568,33 +555,6 @@ export function SearchPane() {
                   onPress={() => switchVcsTab("history")}
                 />
               </View>
-              <View
-                testID="scope-label"
-                accessibilityLabel={`范围：${scopeLabel()}`}
-                tooltip={tip("当前生效范围，可在左侧选择文件夹调整")}
-                class="flex-row items-center gap-(--z-4) rounded-(--z-4) border border-border bg-background px-(--z-6) py-(--z-2)"
-                style={{ minWidth: 0 }}
-              >
-                <IconBadge glyph={GLYPH.scope} label="生效范围" size={11} />
-                <Text class="text-(length:--z-10) text-muted-foreground truncate">{scopeLabel()}</Text>
-                {vcsScopeReady() ? (
-                  <View
-                    testID="scope-clear"
-                    tooltip={tip("清空范围，回到空态引导")}
-                    class="size-(--z-16) shrink-0 items-center justify-center rounded-(--z-4) hover:bg-accent active:bg-accent/70"
-                    onPress={() => clearFolderSelection()}
-                  >
-                    <Text class="text-(length:--z-10) leading-none text-muted-foreground">×</Text>
-                  </View>
-                ) : null}
-              </View>
-              <IconBadge
-                testID="mode-hint"
-                glyph={mode() === "vcs" ? GLYPH.vcs : mode() === "text" ? GLYPH.text : GLYPH.files}
-                label={modeHint()}
-                size={11}
-                class="rounded-(--z-4) border border-border bg-background px-(--z-6) py-(--z-2)"
-              />
             </View>
             <View class="flex-row items-center gap-(--z-6)">
               <ViewSeg />
@@ -653,25 +613,7 @@ export function SearchPane() {
           </View>
         ) : (
           <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 6 * zoom() }}>
-            <View class="flex-row items-center gap-(--z-6)" style={{ minWidth: 0 }}>
-              <IconBadge
-                testID="mode-hint"
-                glyph={mode() === "vcs" ? GLYPH.vcs : mode() === "text" ? GLYPH.text : GLYPH.files}
-                label={modeHint()}
-                size={11}
-                class="rounded-(--z-4) border border-border bg-background px-(--z-6) py-(--z-2)"
-              />
-              <View
-                testID="scope-label"
-                accessibilityLabel={`范围：${scopeLabel()}`}
-                tooltip={tip("当前生效范围，可在左侧选择文件夹调整")}
-                class="flex-row items-center gap-(--z-4) rounded-(--z-4) border border-border bg-background px-(--z-6) py-(--z-2)"
-                style={{ minWidth: 0 }}
-              >
-                <IconBadge glyph={GLYPH.scope} label="生效范围" size={11} />
-                <Text class="text-(length:--z-10) text-muted-foreground truncate">{scopeLabel()}</Text>
-              </View>
-            </View>
+            <View class="flex-row items-center gap-(--z-6)" style={{ minWidth: 0 }} />
             <View class="flex-row items-center gap-(--z-6)">
               <ViewSeg />
               <View class="h-(--z-12) w-px bg-border" />
@@ -971,38 +913,7 @@ export function SearchPane() {
             />
           </>
         ) : (
-          <>
-            <View
-              class={cls(
-                "size-(--z-6) rounded-full",
-                toolReady() ? "bg-success" : "bg-destructive",
-              )}
-            />
-            <IconBadge
-              glyph={mode() === "text" ? GLYPH.text : GLYPH.files}
-              label={
-                toolReady()
-                  ? `${mode() === "files" ? "fd" : "rg"} ${tools()?.[mode() === "files" ? "fd" : "rg"].version || "已就绪"}`
-                  : "工具未就绪"
-              }
-              size={11}
-            />
-            <View class="flex-1" />
-            <IconBadge
-              testID="status-help"
-              glyph={GLYPH.help}
-              label="操作说明"
-              tooltip={
-                !searchActive() && browseDirPath()
-                  ? "单击文件夹在右侧看下级；单击文件预览；双击用系统程序打开；「上级」返回上一级。"
-                  : !searchActive() && showingRecent()
-                    ? "默认按修改时间从新到旧展示最近修改的文件（已排除忽略项）；单击预览，双击打开，Ctrl / Shift 多选。"
-                    : "单击预览文件，双击用默认程序打开；Ctrl / Shift 多选；↑↓ 切换选中行，Enter 打开当前行；右键查看更多操作。"
-              }
-              size={11}
-              class="size-(--z-20)"
-            />
-          </>
+          <View class="flex-1" />
         )}
         <ZoomControl />
       </View>

@@ -17,7 +17,7 @@ async function bindAndScopeGit(app: TestApp) {
   await app.waitUntil(() => !app.texts().includes("手动添加文件夹"), { timeout: 12000 });
   await app.waitUntil(() => app.texts().some((t) => t.includes("git-demo")), { timeout: 12000 });
   await app.press("id:folder-git-demo");
-  await app.waitUntil(() => app.texts().join("\n").includes("选中文件夹：git-demo"), {
+  await app.waitUntil(() => app.shows("id:folder-clear-selection"), {
     timeout: 8000,
   });
 }

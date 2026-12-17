@@ -24,7 +24,6 @@ import {
   submitPaletteInput,
   switchMode,
   toggleSidebar,
-  tools,
   vcsLoading,
   vcsScopeReady,
   type SearchMode,
@@ -121,20 +120,6 @@ function TitleSeg(props: {
       glyphClass={props.active ? "font-medium" : undefined}
       onPress={props.onPress}
     />
-  );
-}
-
-/** 标题栏右侧的工具状态：只留状态点，名称与版本走 tooltip。 */
-function ToolDot(props: { name: string; ok: () => boolean; tip: () => string }) {
-  return (
-    <View
-      testID={`title-tool-${props.name}`}
-      accessibilityLabel={props.name}
-      tooltip={tip(props.tip())}
-      class="h-[22px] w-[14px] items-center justify-center rounded-[4px]"
-    >
-      <View class={cls("size-[6px] rounded-full", props.ok() ? "bg-success" : "bg-destructive")} />
-    </View>
   );
 }
 
@@ -372,22 +357,11 @@ export function AppTitleBar() {
         </View>
       </View>
 
-      {/* 右侧功能区：与左侧等分弹性空间，工具状态 + 设置靠右，紧贴系统窗口按钮左侧 */}
+      {/* 右侧功能区：与左侧等分弹性空间，设置靠右，紧贴系统窗口按钮左侧 */}
       <View
         class="mr-1.5 flex-1 flex-row items-center justify-end gap-1"
         style={{ minWidth: 0 }}
       >
-        <ToolDot
-          name="fd"
-          ok={() => !!tools()?.fd.available}
-          tip={() => (tools()?.fd.available ? `fd ${tools()?.fd.version || ""}` : "未检测到 fd")}
-        />
-        <ToolDot
-          name="rg"
-          ok={() => !!tools()?.rg.available}
-          tip={() => (tools()?.rg.available ? `rg ${tools()?.rg.version || ""}` : "未检测到 rg")}
-        />
-        <View class="h-4 w-px bg-border" />
         <IconButton
           testID="titlebar-settings"
           glyph={GLYPH.settings}

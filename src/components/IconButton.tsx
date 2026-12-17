@@ -32,7 +32,6 @@ export const GLYPH = {
   up: "↑",
   open: "↗",
   copy: "⧉",
-  help: "?",
   history: "◷",
   preview: "▧",
   source: "{}",

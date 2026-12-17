@@ -1237,12 +1237,6 @@ export const lastCommand = computed(() => {
   return textResult()?.command ?? "";
 });
 
-export const toolReady = computed(() => {
-  const t = tools();
-  if (!t) return false;
-  return mode() === "files" ? t.fd.available : t.rg.available;
-});
-
 // ---- 小工具 -------------------------------------------------------------
 
 let noticeTimer: any = null;

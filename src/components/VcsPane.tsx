@@ -48,7 +48,6 @@ import {
   vcsDiffStat,
   vcsDiffWidth,
   vcsHistory,
-  vcsHistoryLimit,
   vcsHistoryViews,
   vcsLoading,
   vcsPushBusy,
@@ -67,7 +66,7 @@ import {
 import { cls, fileNameOf, formatElapsed, isDoubleClick, shortPath } from "../ui";
 import { AgentMenu } from "./AgentMenu";
 import { FileIcon } from "./FileIcon";
-import { GLYPH, IconBadge, IconButton } from "./IconButton";
+import { GLYPH, IconButton } from "./IconButton";
 import {
   CopyMoreMenu,
   CustomMenusMenu,
@@ -1189,21 +1188,6 @@ export function VcsView() {
 
       {/* 底部状态条：右端放缩放控件 */}
       <View testID="status-bar" class="flex-row items-center gap-(--z-6) border-t border-border bg-card/60 px-(--z-8) py-(--z-4)">
-        <View class={cls("size-(--z-6) rounded-full", vcsLoading() ? "bg-warning" : "bg-success")} />
-        <IconBadge
-          testID="status-mode"
-          glyph={GLYPH.vcs}
-          label={
-            vcsLoading()
-              ? "正在读取版本库…"
-              : !vcsScopeReady()
-                ? "未选择文件夹"
-                : vcsTab() === "worktree"
-                  ? "工作区状态：git status / svn status"
-                  : `历史记录：最近 ${vcsHistoryLimit()} 次提交（git log / svn log）`
-          }
-          size={11}
-        />
         <View class="flex-1" />
         {vcsLoading() ? (
           <IconButton
@@ -1215,17 +1199,7 @@ export function VcsView() {
             class="size-(--z-20)"
             onPress={() => cancelVcs()}
           />
-        ) : !vcsScopeReady() ? (
-          <IconBadge glyph={GLYPH.help} label="默认不扫描全部文件夹" size={11} />
-        ) : (
-          <IconBadge
-            testID="status-help"
-            glyph={GLYPH.help}
-            label="操作说明"
-            tooltip={"单击文件查看 diff，双击用默认程序打开；↑↓ 切换选中文件，Enter 打开；右键查看更多操作。"}
-            size={11}
-          />
-        )}
+        ) : null}
         <ZoomControl />
       </View>
     </View>

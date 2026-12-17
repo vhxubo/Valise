@@ -16,7 +16,7 @@ async function bindPreviewFixture(app: TestApp) {
   await app.waitUntil(() => !app.texts().includes("手动添加文件夹"), { timeout: 12000 });
   await app.waitUntil(() => app.texts().some((t) => t.includes(FOLDER)), { timeout: 12000 });
   await app.press(`id:folder-${FOLDER}`);
-  await app.waitUntil(() => app.texts().join("\n").includes(`选中文件夹：${FOLDER}`), {
+  await app.waitUntil(() => app.shows("id:folder-clear-selection"), {
     timeout: 8000,
   });
 }

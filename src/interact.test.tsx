@@ -88,7 +88,7 @@ test("分组头部只留生效开关：整组选中改走 Ctrl + 点击组名", 
   await app.press("id:group-toggle-default");
   await app.keyboard.up("ctrl");
   await app.waitUntil(() => app.shows("id:folder-clear-selection"), { timeout: 8000 });
-  expect(app.accessibility("id:scope-label")?.label).toMatch(/范围：选中 \d+ 个文件夹/);
+  expect(app.shows("id:scope-label")).toBe(false);
 
   // 普通点击仍是折叠 / 展开，不改选中范围。
   await app.press("id:group-toggle-default");

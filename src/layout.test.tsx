@@ -65,9 +65,9 @@ test("标题栏承载模式切换、搜索框与右侧功能入口", async () =>
   expect(settings.x).toBeGreaterThan(button.x + button.width - 2);
   expect(settings.x - (button.x + button.width)).toBeGreaterThan(120);
 
-  // 工具状态已移到标题栏右侧，设置入口不再在侧栏底部重复出现。
-  expect(app.shows("id:title-tool-fd")).toBe(true);
-  expect(app.shows("id:title-tool-rg")).toBe(true);
+  // 标题栏右侧只保留有实际功能的设置入口，不再展示 fd / rg 状态点。
+  expect(app.shows("id:title-tool-fd")).toBe(false);
+  expect(app.shows("id:title-tool-rg")).toBe(false);
   expect(app.accessibility("id:titlebar-settings")?.label).toBe("设置");
   // 主区域头部只剩一行上下文工具条，不再重复放模式切换。
   expect(app.count("id:mode-files")).toBe(1);
@@ -137,16 +137,13 @@ test("侧栏开关与宽度写入 Storage，并在下次启动时恢复", async 
 
 test("底部状态条提示：变更 / 搜索模式与加载中取消", async () => {
   const app = await boot();
-  // 默认变更工作区不自动扫描：显示空态引导与提示，不铺全部变更。
-  await app.waitUntil(
-    () => app.accessibility("id:status-mode")?.label === "未选择文件夹",
-    { timeout: 10000 },
-  );
-  expect(app.shows("id:vcs-guide")).toBe(true);
+  // 默认变更工作区不自动扫描：显示空态引导，不铺全部变更。
+  await app.waitUntil(() => app.shows("id:vcs-guide"), { timeout: 10000 });
+  expect(app.shows("id:status-mode")).toBe(false);
+  expect(app.shows("id:status-help")).toBe(false);
 
   await ensureExtBound(app);
   await findCargo(app);
-  expect(app.accessibility("id:status-help")?.label).toBe("操作说明");
 
   // 宽泛查询触发加载中状态：出现取消图标，点击后立即恢复并提示已取消。
   await app.clear("id:search-input");
@@ -155,7 +152,6 @@ test("底部状态条提示：变更 / 搜索模式与加载中取消", async ()
   await app.waitUntil(() => app.shows("id:status-cancel"), { timeout: 8000 });
   await app.press("id:status-cancel");
   await app.waitUntil(() => app.texts().includes("已取消"), { timeout: 8000 });
-  expect(app.accessibility("id:status-help")?.label).toBe("操作说明");
   // 旧请求稍后返回也不能回填结果（仍是取消前的 2 条 Cargo 结果）。
   await app.wait(800);
   expect(app.texts().join("\n")).toContain("2 条结果");

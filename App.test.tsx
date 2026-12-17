@@ -15,10 +15,11 @@ test("主界面渲染", async () => {
   // 侧栏底部导入入口已移除：加文件夹走分组卡片的「+」或右键菜单。
   expect(texts).not.toContain("点击选择，或拖入文件夹");
   expect(texts).not.toContain("支持多选");
-  // 功能入口已图标化：按钮说明走 tooltip / 无障碍名。
+  // 功能入口已图标化：按钮说明走 tooltip / 无障碍名；多余的展示型图标已移除。
   expect(app.accessibility("id:search-button")?.label).toBe("刷新");
   expect(app.accessibility("id:vcs-tab-worktree")?.label).toBe("工作区");
-  expect(app.accessibility("id:mode-hint")?.label).toBe("git / svn · 工作区状态");
+  expect(app.shows("id:mode-hint")).toBe(false);
+  expect(app.shows("id:scope-label")).toBe(false);
 
   // 「变更」图标排在模式切换的首位。
   const xVcs = app.layout("id:mode-vcs")!.x;
@@ -90,12 +91,29 @@ test("页面缩放快捷键与底部状态栏缩放控件", async () => {
 test("可以切换搜索模式与分组方式", async () => {
   const app = await open("./App.tsx", { width: 1280, height: 820 });
   await app.waitFor("id:groups-toggle-all", { timeout: 10000 });
+  // 模式说明、选中文件夹展示等纯展示元素已移除。
+  expect(app.shows("id:mode-hint")).toBe(false);
+  expect(app.shows("id:scope-label")).toBe(false);
+
+  // 模式切换通过分段控件的选中态配色变化验证。
+  const activeColor = app.spanStyle("id:mode-vcs >> text:±").color;
+  const mutedColor = app.spanStyle("id:mode-text >> text:Aa").color;
+  expect(activeColor).not.toBe(mutedColor);
+
   await app.press("文本");
-  expect(app.accessibility("id:mode-hint")?.label).toBe("rg · 文本内容");
+  await app.waitUntil(() => app.spanStyle("id:mode-text >> text:Aa").color === activeColor, {
+    timeout: 5000,
+  });
+  expect(app.spanStyle("id:mode-files >> text:▤").color).toBe(mutedColor);
+
   await app.press("后缀");
-  expect(app.accessibility("id:scope-label")?.label).toBe("范围：生效分组（全部）");
   await app.press("文件名");
-  expect(app.accessibility("id:mode-hint")?.label).toBe("fd · 文件名 / 通配符");
+  await app.waitUntil(() => app.spanStyle("id:mode-files >> text:▤").color === activeColor, {
+    timeout: 5000,
+  });
+
   await app.press("变更");
-  expect(app.accessibility("id:mode-hint")?.label).toBe("git / svn · 工作区状态");
+  await app.waitUntil(() => app.spanStyle("id:mode-vcs >> text:±").color === activeColor, {
+    timeout: 5000,
+  });
 });

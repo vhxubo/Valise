@@ -29,7 +29,7 @@ async function bindOnly(app: TestApp, path: string, folderName: string) {
 async function bindAndScope(app: TestApp, path: string, folderName: string) {
   await bindOnly(app, path, folderName);
   await app.press(`id:folder-${folderName}`);
-  await app.waitUntil(() => app.texts().join("\n").includes(`选中文件夹：${folderName}`), {
+  await app.waitUntil(() => app.shows("id:folder-clear-selection"), {
     timeout: 8000,
   });
 }
@@ -352,16 +352,16 @@ test("变更模式默认不加载全部：空态引导、选中文件夹才展�
   await app.press("id:vcs-guide-folder-git-demo");
   await app.waitUntil(() => app.texts().join("\n").includes("3 个文件有修改"), { timeout: 20000 });
   expect(app.shows("id:vcs-guide")).toBe(false);
-  expect(app.texts().join("\n")).toContain("选中文件夹：git-demo");
+  expect(app.shows("id:folder-clear-selection")).toBe(true);
 
   // 再次普通点击同一文件夹：不再反选，保持选中与列表。
   await app.press("id:folder-git-demo");
   await app.wait(500);
-  expect(app.texts().join("\n")).toContain("选中文件夹：git-demo");
+  expect(app.shows("id:folder-clear-selection")).toBe(true);
   expect(app.texts().join("\n")).toContain("3 个文件有修改");
 
-  // 范围胶囊的 × 清空范围：回到空态引导并清空列表。
-  await app.press("id:scope-clear");
+  // 通过侧栏的「清空选择」清空范围：回到空态引导并清空列表。
+  await app.press("id:folder-clear-selection");
   await app.waitUntil(() => app.shows("id:vcs-guide"), { timeout: 8000 });
   expect(app.texts().join("\n")).not.toContain("个文件有修改");
 
@@ -369,7 +369,7 @@ test("变更模式默认不加载全部：空态引导、选中文件夹才展�
   await app.press("id:vcs-show-all");
   await app.waitUntil(() => app.texts().join("\n").includes("个文件有修改"), { timeout: 30000 });
   expect(app.shows("id:vcs-guide")).toBe(false);
-  expect(app.accessibility("id:scope-label")?.label).toBe("范围：全部文件夹");
+  expect(app.shows("id:folder-clear-selection")).toBe(true);
 });
 
 test("变更模式：Shift 连选多个文件夹刷新为多个文件夹的变更", async () => {
@@ -386,6 +386,8 @@ test("变更模式：Shift 连选多个文件夹刷新为多个文件夹的变�
   await app.keyboard.up("shift");
   await app.waitUntil(() => app.texts().join("\n").includes("readme.txt"), { timeout: 20000 });
   const texts = app.texts().join("\n");
-  expect(texts).toMatch(/选中 \d+ 个文件夹/);
+  expect(app.shows("id:folder-clear-selection")).toBe(true);
+  expect(app.shows("id:scope-label")).toBe(false);
   expect(texts).toContain("app.txt");
+  expect(texts).toContain("readme.txt");
 });

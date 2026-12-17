@@ -11,10 +11,7 @@ async function searchCargo(app: TestApp) {
   await ensureExtBound(app);
   await app.press("文件名");
   await app.press("id:folder-valise-native");
-  await app.waitUntil(
-    () => app.texts().join("\n").includes("选中文件夹：valise-native"),
-    { timeout: 8000 },
-  );
+  await app.waitUntil(() => app.shows("id:folder-clear-selection"), { timeout: 8000 });
   await app.type("id:search-input", "Cargo");
   await app.press("id:search-button");
   await app.waitUntil(

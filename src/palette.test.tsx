@@ -17,7 +17,6 @@ test("聚焦输入框弹出命令面板，点模式写入前缀并切换模式",
   await app.press("id:palette-item-mode-text");
   await app.waitUntil(() => app.value("id:search-input") === "t ", { timeout: 8000 });
   expect(app.shows("id:command-palette")).toBe(false);
-  expect(app.accessibility("id:mode-hint")?.label).toBe("rg · 文本内容");
 });
 
 test("输入框内用模式前缀直接搜索，无需先切模式", async () => {
@@ -28,7 +27,7 @@ test("输入框内用模式前缀直接搜索，无需先切模式", async () =>
   await app.type("id:search-input", "f Cargo");
   await app.press("id:search-button");
   await app.waitUntil(() => app.texts().join("\n").includes("Cargo.toml"), { timeout: 20000 });
-  expect(app.accessibility("id:mode-hint")?.label).toBe("fd · 文件名 / 通配符");
+  expect(app.shows("id:mode-hint")).toBe(false);
 });
 
 test("`>` 命令模式：按关键词过滤，回车执行高亮命令", async () => {

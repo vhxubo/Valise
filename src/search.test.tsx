@@ -23,10 +23,6 @@ test("选中文件夹默认展示最近修改的文件，替代空态引导", as
   });
 
   await app.press(`id:folder-${PREVIEW_FOLDER}`);
-  await app.waitUntil(
-    () => app.texts().join("\n").includes(`选中文件夹：${PREVIEW_FOLDER}`),
-    { timeout: 8000 },
-  );
   await app.waitUntil(() => app.shows("id:recent-pane"), { timeout: 8000 });
   await app.waitUntil(() => app.shows("id:result-sample.md"), { timeout: 8000 });
 
@@ -57,10 +53,7 @@ test("文本结果带行号", async () => {
 
   // 先只选中这个文件夹再搜：文本搜索比 fd 贵得多，别让本地配置里其它大目录拖慢用例。
   await app.press("id:folder-valise-native");
-  await app.waitUntil(
-    () => app.texts().join("\n").includes("选中文件夹：valise-native"),
-    { timeout: 8000 },
-  );
+  await app.waitUntil(() => app.shows("id:folder-clear-selection"), { timeout: 8000 });
 
   await app.press("文本");
   await app.type("id:search-input", "valise-native");
@@ -84,7 +77,7 @@ test("选中文件夹后只搜索选中的文件夹", async () => {
 
   // 单击「src」文件夹：普通点击只排他选中作为范围，不自动进入预览。
   await app.press("id:folder-src");
-  await app.waitUntil(() => app.texts().join("\n").includes("选中文件夹：src"), { timeout: 8000 });
+  await app.waitUntil(() => app.shows("id:folder-clear-selection"), { timeout: 8000 });
   expect(app.shows("id:browse-pane")).toBe(false);
   expect(app.shows("id:result-Cargo.toml")).toBe(true);
 
@@ -93,14 +86,13 @@ test("选中文件夹后只搜索选中的文件夹", async () => {
   await app.press("id:folder-src");
   await app.press("id:folder-src");
   await app.waitUntil(() => app.shows("id:browse-pane"), { timeout: 8000 });
-  expect(app.texts().join("\n")).toContain("选中文件夹：src");
+  expect(app.shows("id:folder-clear-selection")).toBe(true);
 
   // 清空选择，回到按生效分组搜索。
   await app.press("清空选择");
-  await app.waitUntil(
-    () => app.accessibility("id:scope-label")?.label === "范围：生效分组（全部）",
-    { timeout: 8000 },
-  );
+  await app.waitUntil(() => !app.shows("id:folder-clear-selection"), {
+    timeout: 8000,
+  });
   await app.waitUntil(() => !app.shows("id:browse-pane"), { timeout: 8000 });
 
   // src 下没有 Cargo.toml，按生效分组重新搜应命中它。
@@ -113,10 +105,7 @@ test("文本模式替换栏：预检统计后确认，取消不写盘", async ()
   const app = await boot();
   await ensureExtBound(app);
   await app.press("id:folder-valise-native");
-  await app.waitUntil(
-    () => app.texts().join("\n").includes("选中文件夹：valise-native"),
-    { timeout: 8000 },
-  );
+  await app.waitUntil(() => app.shows("id:folder-clear-selection"), { timeout: 8000 });
 
   await app.press("文本");
   await app.type("id:search-input", "valise-native");
