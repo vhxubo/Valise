@@ -399,6 +399,8 @@ export function zoomFromWheel(deltaY: number, deltaMode: "points" | "lines") {
 
 /** 结果列表里被选中的行 key（多选：Ctrl 加选 / Shift 连选）。 */
 export const selectedKeys = signal<string[]>([]);
+/** Shared membership index keeps each visible result row check constant-time. */
+export const selectedKeySet = computed(() => new Set(selectedKeys()));
 // Shift 连选的锚点：记录上一次普通/Ctrl 点击的结果行。
 const resultSelectionAnchor = signal<string | null>(null);
 

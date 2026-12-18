@@ -61,6 +61,7 @@ import {
   setPaletteInput,
   selectedFileCount,
   selectedKeys,
+  selectedKeySet,
   setPreviewWidth,
   setVcsLimit,
   zoom,
@@ -160,16 +161,15 @@ const pressState = { at: 0, key: "" };
 function ResultRow(props: { row: () => Row; guides?: number; recent?: boolean }) {
   const r = props.row;
   const later = useMenuLater();
-  const isSelected = () => selectedKeys().includes(r().key);
+  const isSelected = () => selectedKeySet().has(r().key);
   // 该行属于多选且选中了多个文件：右键「打开」与双击都打开整组。
   const multiOpen = () => isSelected() && selectedFileCount() > 1;
   // 交给 Agent 的路径：右键未选中行时只发这一行；已多选时发全部选中的文件（去重）。
   const agentPaths = (): string[] => {
     if (!isSelected()) return [r().path];
-    const keys = selectedKeys();
     const out: string[] = [];
     for (const row of rows()) {
-      if (!keys.includes(row.key)) continue;
+      if (!selectedKeySet().has(row.key)) continue;
       if (!out.some((p) => p.toLowerCase() === row.path.toLowerCase())) out.push(row.path);
     }
     return out.length > 0 ? out : [r().path];
@@ -216,7 +216,7 @@ function ResultRow(props: { row: () => Row; guides?: number; recent?: boolean })
               }
               selectRow(r().key, e.modifiers.control, e.modifiers.shift);
               // 单击 = 在右侧展示文件预览；Ctrl 取消选中同一行时收起预览。
-              if (selectedKeys().includes(r().key)) {
+              if (selectedKeySet().has(r().key)) {
                 previewRow(r());
               } else if (previewTarget()?.path === r().path) {
                 closePreview();
