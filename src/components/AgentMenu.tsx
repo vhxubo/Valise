@@ -1,6 +1,6 @@
 /** 右键菜单里的「发送到 Agent」子菜单：把选中的文件 / 文件夹交给本机可用 Agent。 */
 
-import { Text, View } from "nsh";
+import { Text, View, signal } from "nsh";
 import { MenuItem, Submenu } from "nsh/base";
 
 import { agents, sendToAgent, toast } from "../store";
@@ -27,6 +27,16 @@ async function pickAgent(agentId: string, paths: string[]) {
  * 这样多选 / 右键改选后的当前选中项都能拿到。
  */
 export function AgentMenu(props: { itemClass: string; paths: () => string[] }) {
+  const sending = signal<string | null>(null);
+  const pick = async (agentId: string, paths: string[]) => {
+    if (sending()) return;
+    sending.set(agentId);
+    try {
+      await pickAgent(agentId, paths);
+    } finally {
+      sending.set(null);
+    }
+  };
   return (
     <Submenu
       trigger={
@@ -50,8 +60,8 @@ export function AgentMenu(props: { itemClass: string; paths: () => string[] }) {
             <MenuItem
               testID={`agent-item-${a().id}`}
               class={props.itemClass}
-              disabled={!a().installed}
-              onSelect={() => void pickAgent(a().id, props.paths())}
+              disabled={!a().installed || sending() !== null}
+              onSelect={() => void pick(a().id, props.paths())}
             >
               <Text class="text-(length:--z-12)">
                 {a().installed ? a().name : `${a().name}（未安装）`}

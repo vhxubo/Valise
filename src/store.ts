@@ -1314,19 +1314,18 @@ function applyDefaultView(value: string | undefined) {
 export async function boot() {
   try {
     await loadUiPrefs();
-    // 先探测 Agent 再读配置：配置渲染完成（测试就绪信号）时右键子菜单已经就绪。
-    try {
-      agents.set(await Valise.listAgents());
-    } catch {
-      agents.set([]);
-    }
-    const cfg = await Valise.loadConfig();
+    // 配置、工具与 Agent 探测彼此独立，并行执行，避免全局扫描拖慢首屏。
+    const [cfg, st, detectedAgents] = await Promise.all([
+      Valise.loadConfig(),
+      Valise.detectTools(),
+      Valise.listAgents().catch(() => []),
+    ]);
+    agents.set(detectedAgents);
     applyConfig(cfg);
     const startMode = normalizeDefaultMode(cfg.settings.defaultMode);
     mode.set(startMode);
     if (startMode === "vcs") vcsTab.set("worktree");
     applyDefaultView(cfg.settings.defaultView);
-    const st = await Valise.detectTools();
     tools.set(st);
     if (!st.fd.available || !st.rg.available) {
       const missing = [!st.fd.available ? "fd" : "", !st.rg.available ? "rg" : ""]
