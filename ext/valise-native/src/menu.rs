@@ -125,13 +125,15 @@ pub fn run(
             })
         }
         "elevated" => {
+            let exe = crate::tools::preferred_powershell_exe();
             let inner = if dir.is_empty() {
                 command.clone()
             } else {
                 format!("Set-Location -LiteralPath {}; {}", shell::ps_quote(&dir), command)
             };
             let outer = format!(
-                "Start-Process -FilePath 'powershell.exe' -Verb RunAs -ArgumentList @('-NoExit','-ExecutionPolicy','Bypass','-EncodedCommand','{}')",
+                "Start-Process -FilePath {} -Verb RunAs -ArgumentList @('-NoExit','-ExecutionPolicy','Bypass','-EncodedCommand','{}')",
+                shell::ps_quote(&exe),
                 shell::base64_utf16le(&inner)
             );
             let args = vec![
@@ -140,7 +142,7 @@ pub fn run(
                 "-Command".to_string(),
                 outer.clone(),
             ];
-            let out = sysproc::run("powershell.exe", &args)
+            let out = sysproc::run(&exe, &args)
                 .map_err(|e| format!("提权启动失败：{e}"))?;
             if !out.status.success() {
                 return Err(format!(
@@ -155,6 +157,7 @@ pub fn run(
             })
         }
         _ => {
+            let exe = crate::tools::preferred_powershell_exe();
             let script = if dir.is_empty() {
                 command.clone()
             } else {
@@ -167,7 +170,7 @@ pub fn run(
                 "-Command".to_string(),
                 script.clone(),
             ];
-            sysproc::spawn_window("powershell.exe", &args)
+            sysproc::spawn_window(&exe, &args)
                 .map_err(|e| format!("启动 PowerShell 失败：{e}"))?;
             Ok(ActionOutcome {
                 ok: true,

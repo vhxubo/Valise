@@ -1,8 +1,8 @@
 {
   "name": "Valise",
   "id": "com.vhxubo.valise",
-  "version": "0.1.0",
-  "build": 1,
+  "version": "0.2.0",
+  "build": 2,
   "singleInstance": true,
   "icon": {
     "windows": "assets/valise-icons/valise-512x512.png"

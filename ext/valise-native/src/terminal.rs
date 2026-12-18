@@ -1269,18 +1269,7 @@ fn spawn_program(
             conpty::spawn_line(cwd, cols, rows, &line, env)
         }
         "ps1" => {
-            let powershell = std::env::var("SystemRoot")
-                .ok()
-                .map(|r| {
-                    PathBuf::from(r)
-                        .join("System32")
-                        .join("WindowsPowerShell")
-                        .join("v1.0")
-                        .join("powershell.exe")
-                })
-                .filter(|p| p.is_file())
-                .map(|p| p.to_string_lossy().to_string())
-                .unwrap_or_else(|| "powershell.exe".into());
+            let powershell = crate::tools::preferred_powershell_exe();
             let mut full = vec![
                 "-NoLogo".to_string(),
                 "-NoProfile".to_string(),

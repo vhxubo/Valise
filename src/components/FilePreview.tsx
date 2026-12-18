@@ -4,9 +4,9 @@
  * - `DirBrowsePane`：左栏浏览态（当前文件夹的目录条目 + 面包屑操作）。
  */
 
-import { Image, Scroll, Text, View, signal } from "nsh";
-import { ContextMenu, Editor, TextView } from "nsh/base";
-import type { EditorRef } from "nsh/base";
+import { Image, Scroll, Text, View, effect, keymap, signal } from "nsh";
+import { ContextMenu, Editor, Input, TextView } from "nsh/base";
+import type { EditorRef, EditorSearch } from "nsh/base";
 import type { DirEntry, FilePreview } from "valise-native";
 
 import {
@@ -31,15 +31,29 @@ import {
   isMarkdownPreview,
   markdownViewMode,
   mode,
+  closePreviewFind,
+  focusPreviewEditor,
   openElevated,
   openInPowerShell,
   openPath,
+  openPreviewFind,
   previewData,
+  previewFindCaseSensitive,
+  previewFindNext,
+  previewFindOpen,
+  previewFindPrevious,
+  previewFindQuery,
+  previewFindRegex,
+  previewFindResult,
+  previewFindWholeWord,
   previewLoading,
   previewTarget,
   query,
+  registerPreviewFindEditor,
   reveal,
   setMarkdownViewMode,
+  setPreviewFindResult,
+  togglePreviewFind,
   zipDir,
   zoom,
 } from "../store";
@@ -52,6 +66,7 @@ import { GLYPH, IconButton } from "./IconButton";
 import {
   CopyMoreMenu,
   CustomMenusMenu,
+  FolderZipReplacerMenu,
   MenuAction,
   MenuSection,
   OpenWithMenu,
@@ -62,6 +77,14 @@ import { tip } from "../tip";
 const DIR_MENU_ITEM =
   "rounded-(--z-6) px-(--z-10) py-(--z-4) text-(length:--z-12) text-popover-foreground hover:bg-accent focus:bg-accent active:bg-accent/70";
 const DIR_MENU_ITEM_DANGER = `${DIR_MENU_ITEM} text-destructive`;
+
+/** Ctrl+F：在当前文本预览里打开独立查找栏（渲染态 Markdown 先切到源码，才能用编辑器查找）。 */
+keymap.bind("mod+f", () => {
+  const data = previewData();
+  if (!data || data.kind !== "text") return;
+  if (isMarkdownPreview(data) && markdownViewMode() === "rendered") setMarkdownViewMode("source");
+  openPreviewFind();
+});
 
 /** 预览区顶部的小图标按钮（打开 / 所在目录 / 复制路径）。 */
 function ActionButton(props: {
@@ -142,6 +165,137 @@ function MarkdownModeToggle() {
           !rendered() ? "bg-primary" : "hover:bg-accent",
         )}
         onPress={() => setMarkdownViewMode("source")}
+      />
+    </View>
+  );
+}
+
+/**
+ * 预览面板内的独立查找栏：只作用于当前文件，与标题栏全局搜索无关。
+ * 选项（大小写 / 全词 / 正则）交给只读编辑器内置的查找高亮处理。
+ */
+function PreviewFindBar() {
+  const result = previewFindResult;
+  const matchText = () => {
+    const r = result();
+    if (r.error) return r.error;
+    if (!previewFindQuery().trim()) return "";
+    return r.count === 0 ? "无匹配" : `${(r.current ?? 0) + 1}/${r.count}`;
+  };
+  return (
+    <View
+      testID="preview-find-bar"
+      class="flex-row shrink-0 items-center gap-(--z-4) border-b border-border bg-muted/40 px-(--z-8) py-(--z-3)"
+      style={{ minWidth: 0 }}
+    >
+      <Input
+        testID="preview-find-input"
+        class="h-(--z-24) min-w-0 flex-1 rounded-(--z-4) border border-input bg-background px-(--z-8) text-(length:--z-11) text-foreground"
+        style={{ flex: 1, minWidth: 0 }}
+        value={previewFindQuery()}
+        placeholder="在当前文件中查找"
+        autoFocus
+        selectTextOnFocus
+        submitBehavior="submit"
+        onChange={(e) => previewFindQuery.set(e.value)}
+        onSubmit={() => previewFindNext()}
+      />
+      <Text
+        testID="preview-find-count"
+        class={cls(
+          "shrink-0 text-(length:--z-10) tabular-nums",
+          result().error ? "text-destructive" : "text-muted-foreground",
+        )}
+      >
+        {matchText()}
+      </Text>
+      <IconButton
+        testID="preview-find-prev"
+        glyph={GLYPH.up}
+        label="上一个匹配"
+        size={11}
+        onPress={() => previewFindPrevious()}
+      />
+      <IconButton
+        testID="preview-find-next"
+        glyph={GLYPH.down}
+        label="下一个匹配"
+        size={11}
+        onPress={() => previewFindNext()}
+      />
+      <View
+        testID="preview-find-case"
+        role="button"
+        accessibilityLabel="区分大小写"
+        tooltip={tip("区分大小写 (Aa)")}
+        class={cls(
+          "h-(--z-20) shrink-0 items-center justify-center rounded-(--z-4) border px-(--z-4)",
+          previewFindCaseSensitive()
+            ? "border-primary bg-primary/10"
+            : "border-border hover:bg-accent",
+        )}
+        onPress={() => previewFindCaseSensitive.set(!previewFindCaseSensitive())}
+      >
+        <Text
+          class={cls(
+            "text-(length:--z-10) leading-none",
+            previewFindCaseSensitive() ? "font-semibold text-primary" : "text-muted-foreground",
+          )}
+        >
+          Aa
+        </Text>
+      </View>
+      <View
+        testID="preview-find-word"
+        role="button"
+        accessibilityLabel="全词匹配"
+        tooltip={tip("全词匹配")}
+        class={cls(
+          "h-(--z-20) shrink-0 items-center justify-center rounded-(--z-4) border px-(--z-4)",
+          previewFindWholeWord()
+            ? "border-primary bg-primary/10"
+            : "border-border hover:bg-accent",
+        )}
+        onPress={() => previewFindWholeWord.set(!previewFindWholeWord())}
+      >
+        <Text
+          class={cls(
+            "text-(length:--z-10) leading-none",
+            previewFindWholeWord() ? "font-semibold text-primary" : "text-muted-foreground",
+          )}
+        >
+          ab
+        </Text>
+      </View>
+      <View
+        testID="preview-find-regex"
+        role="button"
+        accessibilityLabel="正则表达式"
+        tooltip={tip("正则表达式")}
+        class={cls(
+          "h-(--z-20) shrink-0 items-center justify-center rounded-(--z-4) border px-(--z-4)",
+          previewFindRegex() ? "border-primary bg-primary/10" : "border-border hover:bg-accent",
+        )}
+        onPress={() => previewFindRegex.set(!previewFindRegex())}
+      >
+        <Text
+          class={cls(
+            "text-(length:--z-10) leading-none",
+            previewFindRegex() ? "font-semibold text-primary" : "text-muted-foreground",
+          )}
+        >
+          .*
+        </Text>
+      </View>
+      <IconButton
+        testID="preview-find-close"
+        glyph={GLYPH.close}
+        label="关闭查找 (Esc)"
+        size={11}
+        onPress={() => {
+          closePreviewFind();
+          focusPreviewEditor();
+        }}
       />
     </View>
   );
@@ -313,6 +467,7 @@ function DirEntryRow(props: {
         isDir={() => e().isDir}
         itemClass={DIR_MENU_ITEM}
       />
+      <FolderZipReplacerMenu path={() => e().path} itemClass={DIR_MENU_ITEM} />
       <MenuSection title="复制" />
       <MenuAction
         itemClass={DIR_MENU_ITEM}
@@ -526,6 +681,22 @@ export function FileContentPane() {
   const imageError = signal<{ path: string; message: string } | null>(null);
   let editorRef: EditorRef | null = null;
 
+  // 查找栏展开期间接管 Esc（关闭并把焦点还给编辑器）与 Shift+Enter（上一个匹配）。
+  // effect 随组件卸载自动解绑，不干扰其它输入框；弹窗的后绑定优先级更高，不受影响。
+  effect(() => {
+    if (!previewFindOpen()) return;
+    return keymap.bind(
+      {
+        escape: () => {
+          closePreviewFind();
+          focusPreviewEditor();
+        },
+        "shift+enter": () => previewFindPrevious(),
+      },
+      { when: "always" },
+    );
+  });
+
   const dimsText = () => {
     const s = imageSize();
     if (!s || s.path !== (p()?.path ?? "")) return "";
@@ -546,8 +717,23 @@ export function FileContentPane() {
     ];
   };
 
-  /** 文本搜索词在预览里同步高亮（只读编辑器内置的查找高亮）。 */
-  const searchQuery = () => (mode() === "text" ? query().trim() : "");
+  /**
+   * 编辑器查找高亮：优先用预览面板内的独立查找词；
+   * 没有独立查找词时，文本模式沿用标题栏搜索词做同步高亮（保留原有体验）。
+   */
+  const editorSearch = (): EditorSearch | null => {
+    const own = previewFindQuery().trim();
+    if (own) {
+      return {
+        query: own,
+        caseSensitive: previewFindCaseSensitive(),
+        wholeWord: previewFindWholeWord(),
+        regex: previewFindRegex(),
+      };
+    }
+    const global = mode() === "text" ? query().trim() : "";
+    return global ? { query: global } : null;
+  };
 
   const body = () => {
     if (previewLoading() && !p()) {
@@ -570,6 +756,7 @@ export function FileContentPane() {
       const renderMarkdown = isMarkdownPreview(data) && markdownViewMode() === "rendered";
       return (
         <View testID="preview-file-body" class="flex-1" style={{ flex: 1, minHeight: 0, minWidth: 0 }}>
+          {previewFindOpen() ? <PreviewFindBar /> : null}
           {renderMarkdown ? (
             <Scroll
               testID="preview-markdown"
@@ -592,6 +779,7 @@ export function FileContentPane() {
               style={{ flex: 1, minHeight: 0, minWidth: 0 }}
               ref={(r) => {
                 editorRef = r;
+                registerPreviewFindEditor(r);
                 const line = t()?.line ?? 0;
                 // 等编辑器完成本次布局后再定位：文本命中行滚动到视野中部，普通文件回到顶部。
                 setTimeout(() => {
@@ -611,7 +799,19 @@ export function FileContentPane() {
               fontSize={12 * zoom()}
               lineHeight={19 * zoom()}
               decorations={lineDecorations()}
-              search={searchQuery() ? { query: searchQuery() } : null}
+              search={editorSearch()}
+              onSearchChange={(e) =>
+                setPreviewFindResult({
+                  count: e.result.count,
+                  current: e.result.current ?? null,
+                  error: e.result.error ?? "",
+                })
+              }
+              onFindWithSelection={(e) => {
+                // Cmd/Ctrl+E 让编辑器把选中文字带入查找栏（与全局搜索无关）。
+                previewFindQuery.set(e.query);
+                openPreviewFind();
+              }}
               classes={{ gutter: "bg-muted/30" }}
             />
           )}
@@ -739,6 +939,22 @@ export function FileContentPane() {
           <Text class="flex-1 text-(length:--z-10) text-muted-foreground truncate">
             {p()?.modified ? formatTimestamp(p()!.modified) : ""}
           </Text>
+          {p() && p()!.kind === "text" ? (
+            <IconButton
+              testID="preview-find-toggle"
+              glyph={GLYPH.search}
+              label={previewFindOpen() ? "关闭查找 (Ctrl+F)" : "在预览中查找 (Ctrl+F)"}
+              size={12}
+              tone={previewFindOpen() ? "onPrimary" : "muted"}
+              class={cls(
+                "size-(--z-20) shrink-0 rounded-(--z-4) border active:opacity-80",
+                previewFindOpen()
+                  ? "border-primary bg-primary hover:bg-primary/90"
+                  : "border-border bg-background hover:bg-accent",
+              )}
+              onPress={() => togglePreviewFind()}
+            />
+          ) : null}
           <ActionButton
             testID="preview-open"
             glyph={GLYPH.open}
@@ -814,6 +1030,7 @@ export function FileContentPane() {
           isDir={() => p()?.kind === "directory"}
           itemClass={DIR_MENU_ITEM}
         />
+        <FolderZipReplacerMenu path={() => t()?.path ?? ""} itemClass={DIR_MENU_ITEM} />
         <MenuSection title="复制" />
         <MenuAction
           itemClass={DIR_MENU_ITEM}

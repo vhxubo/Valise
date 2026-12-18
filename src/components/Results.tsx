@@ -94,6 +94,7 @@ import { RemoteMenu } from "./RemoteMenu";
 import {
   CopyMoreMenu,
   CustomMenusMenu,
+  FolderZipReplacerMenu,
   MenuSection,
   OpenWithMenu,
   useMenuLater,
@@ -280,6 +281,7 @@ function ResultRow(props: { row: () => Row; guides?: number; recent?: boolean })
         <Text class="text-(length:--z-12)">打开所在目录</Text>
       </MenuItem>
       <OpenWithMenu path={() => r().path} isDir={() => false} itemClass={ITEM} />
+      <FolderZipReplacerMenu path={() => r().path} itemClass={ITEM} />
       <MenuSection title="复制" />
       <MenuItem class={ITEM} onSelect={() => copyPath(r().path)}>
         <Text class="text-(length:--z-12)">复制路径</Text>

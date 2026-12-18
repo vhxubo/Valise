@@ -8,6 +8,7 @@ import {
   copyFilesToClipboard,
   copyText,
   openInCmd,
+  openInFolderZipReplacer,
   openWithDefault,
   openWithDialog,
   openWithWinc,
@@ -153,6 +154,22 @@ export function OpenWithMenu(props: {
         onSelect={() => void showProperties(props.path())}
       />
     </MenuSub>
+  );
+}
+
+/** FolderZipReplacer：只对 .zip 文件显示，把选中的压缩包传给它的「替换压缩包」区（待发送 zip）。 */
+export function FolderZipReplacerMenu(props: {
+  path: () => string;
+  itemClass?: string;
+}) {
+  if (extOf(props.path()) !== "zip") return null;
+  return (
+    <MenuAction
+      itemClass={props.itemClass}
+      label="发送到 FolderZipReplacer"
+      testID="menu-folder-zip-replacer"
+      onSelect={() => void openInFolderZipReplacer(props.path())}
+    />
   );
 }
 

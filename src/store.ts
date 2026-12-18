@@ -273,6 +273,69 @@ export const zoomLabel = () => zoomPercent(zoom());
 export type MarkdownViewMode = "rendered" | "source";
 export const markdownViewMode = signal<MarkdownViewMode>("rendered");
 
+// ---- 预览面板内独立的文本查找（Ctrl+F） ------------------------------------
+// 与标题栏的全局搜索完全解耦：只作用于当前预览的文件，不触发 rg 搜索。
+/** 查找栏是否展开。 */
+export const previewFindOpen = signal(false);
+/** 查找词。 */
+export const previewFindQuery = signal("");
+/** 查找选项：区分大小写 / 全词匹配 / 正则。 */
+export const previewFindCaseSensitive = signal(false);
+export const previewFindWholeWord = signal(false);
+export const previewFindRegex = signal(false);
+/** 最近一次查找的命中统计：总数、当前命中（0 基）、正则错误。 */
+export const previewFindResult = signal<{ count: number; current: number | null; error: string }>({
+  count: 0,
+  current: null,
+  error: "",
+});
+
+// 由预览面板在编辑器挂载时注册的引用，供查找导航 / 快捷键调用。
+let previewFindEditorRef: { run(command: "findNext" | "findPrevious"): void; focus(): void } | null = null;
+export function registerPreviewFindEditor(ref: typeof previewFindEditorRef) {
+  previewFindEditorRef = ref;
+}
+
+/** 展开查找栏（输入框 autoFocus 会接管焦点并全选）。 */
+export function openPreviewFind() {
+  previewFindOpen.set(true);
+}
+
+/** 收起查找栏，但保留查找词与选项（再次展开时可继续用）。 */
+export function closePreviewFind() {
+  previewFindOpen.set(false);
+}
+
+/** 切换查找栏展开状态。 */
+export function togglePreviewFind() {
+  previewFindOpen.set(!previewFindOpen());
+}
+
+export function setPreviewFindResult(result: { count: number; current: number | null; error: string }) {
+  previewFindResult.set(result);
+}
+
+/** 跳到下一个 / 上一个命中（复用只读编辑器内置的查找导航）。 */
+export function previewFindNext() {
+  previewFindEditorRef?.run("findNext");
+}
+export function previewFindPrevious() {
+  previewFindEditorRef?.run("findPrevious");
+}
+
+/** 关闭查找栏后把焦点还给预览编辑器，便于继续浏览 / 用键盘。 */
+export function focusPreviewEditor() {
+  previewFindEditorRef?.focus();
+}
+
+/** 切换预览文件 / 关闭预览时清空查找会话，避免上一个文件的查找词残留。 */
+function resetPreviewFind() {
+  previewFindOpen.set(false);
+  previewFindQuery.set("");
+  previewFindResult.set({ count: 0, current: null, error: "" });
+  previewFindEditorRef = null;
+}
+
 let uiPrefsLoaded = false;
 
 function clampSidebarWidth(width: number): number {
@@ -762,6 +825,7 @@ export function closePreview() {
   previewData.set(null);
   previewLoading.set(false);
   resetImageZoom();
+  resetPreviewFind();
 }
 
 /**
@@ -777,6 +841,11 @@ export async function loadPreviewAt(path: string, line = 0) {
   previewData.set(null);
   previewLoading.set(true);
   resetImageZoom();
+  // 换文件即关闭查找栏并清空查找词；查找选项（大小写 / 全词 / 正则）保留。
+  previewFindOpen.set(false);
+  previewFindQuery.set("");
+  previewFindResult.set({ count: 0, current: null, error: "" });
+  previewFindEditorRef = null;
   try {
     const r = await Valise.previewFile(path);
     if (seq !== previewRequestSeq) return;
@@ -2974,6 +3043,16 @@ export async function openWithWinc(path: string) {
     toast(r.message);
   } catch (e) {
     alert("winc 打开失败", errText(e));
+  }
+}
+
+/** 把选中的 .zip 交给 FolderZipReplacer（填进它的「替换压缩包」区，即待发送 zip）。 */
+export async function openInFolderZipReplacer(path: string) {
+  try {
+    const r = await Valise.openInFolderZipReplacer(path);
+    toast(r.message);
+  } catch (e) {
+    alert("FolderZipReplacer 启动失败", errText(e));
   }
 }
 

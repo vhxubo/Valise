@@ -201,13 +201,15 @@ pub fn open_in_powershell(path: &str) -> Result<ActionOutcome, String> {
         "-Command".to_string(),
         script.clone(),
     ];
-    sysproc::spawn_window("powershell.exe", &args)
+    let exe = crate::tools::preferred_powershell_exe();
+    sysproc::spawn_window(&exe, &args)
         .map_err(|e| format!("启动 PowerShell 失败：{e}"))?;
     Ok(ActionOutcome {
         ok: true,
         message: format!("已在 PowerShell 中打开：{dir}"),
         command: format!(
-            "powershell.exe -NoExit -ExecutionPolicy Bypass -Command \"{}\"",
+            "{} -NoExit -ExecutionPolicy Bypass -Command \"{}\"",
+            exe,
             script.replace('"', "\\\"")
         ),
     })
@@ -238,6 +240,43 @@ pub fn open_with_winc(settings: &Settings, path: &str) -> Result<ActionOutcome, 
         return Err(format!("路径不存在：{path}"));
     }
     open_files_with_winc(settings, &[path])
+}
+
+/// FolderZipReplacer 的启动参数：把选中的 zip 作为唯一位置参数传入，
+/// 由它填进「替换压缩包」区（待发送 zip）。
+fn folder_zip_replacer_args(zip: &str) -> Vec<String> {
+    vec![native_path(zip)]
+}
+
+/// 用 FolderZipReplacer 打开选中的 `.zip`：把压缩包直接传入它的「待发送 zip」区，
+/// 之后可在 FolderZipReplacer 里选目标文件夹（本机或局域网远端）执行替换。
+/// 仅接受已存在的 `.zip` 文件；FolderZipReplacer.exe 按配置或自动探测定位。
+pub fn open_in_folder_zip_replacer(settings: &Settings, path: &str) -> Result<ActionOutcome, String> {
+    let zip = native_path(path.trim());
+    if zip.is_empty() {
+        return Err("没有选中压缩包。".into());
+    }
+    if !Path::new(&zip).is_file() {
+        return Err(format!("压缩包不存在：{zip}"));
+    }
+    let ext = paths::ext_of(&zip);
+    if ext != "zip" {
+        return Err(format!(
+            "FolderZipReplacer 仅支持 .zip 压缩包（当前文件后缀：{}）",
+            if ext.is_empty() { "无" } else { ext.as_str() }
+        ));
+    }
+    let tool = crate::tools::locate_folder_zip_replacer(&settings.folder_zip_replacer_path)
+        .ok_or_else(|| crate::tools::folder_zip_replacer_hint().to_string())?;
+    let args = folder_zip_replacer_args(&zip);
+    let dir = paths::parent_of(&tool.path);
+    sysproc::spawn_window_in(&tool.path, &args, &dir)
+        .map_err(|e| format!("启动 FolderZipReplacer 失败：{e}"))?;
+    Ok(ActionOutcome {
+        ok: true,
+        message: format!("已发送到 FolderZipReplacer：{}", paths::name_of(&zip)),
+        command: format!("\"{}\" \"{zip}\"", tool.path),
+    })
 }
 
 /// 在独立的命令提示符窗口打开路径所在目录（文件取父目录）。
@@ -383,8 +422,9 @@ pub fn open_elevated(settings: &Settings, path: &str) -> Result<ActionOutcome, S
             ps_quote(path)
         );
         format!(
-            "Start-Process -FilePath 'powershell.exe' -Verb RunAs -ArgumentList @('-NoExit','-ExecutionPolicy','Bypass','-EncodedCommand','{}')",
-            base64_utf16le(&inner)
+            "Start-Process -FilePath {} -Verb RunAs -ArgumentList @('-NoExit','-ExecutionPolicy','Bypass','-EncodedCommand','{}')",
+            ps_quote(&crate::tools::preferred_powershell_exe()),
+            base64_utf16le(&inner),
         )
     } else {
         format!(
@@ -400,7 +440,7 @@ pub fn open_elevated(settings: &Settings, path: &str) -> Result<ActionOutcome, S
         "-Command".to_string(),
         outer.clone(),
     ];
-    let out = sysproc::run("powershell.exe", &args)
+    let out = sysproc::run(&crate::tools::preferred_powershell_exe(), &args)
         .map_err(|e| format!("启动提权进程失败：{e}"))?;
     if !out.status.success() {
         let err = String::from_utf8_lossy(&out.stderr);
@@ -460,7 +500,7 @@ pub fn copy_path(path: &str) -> Result<ActionOutcome, String> {
         "-Command".to_string(),
         format!("Set-Clipboard -Value {}", ps_quote(path)),
     ];
-    let out = sysproc::run("powershell.exe", &args)
+    let out = sysproc::run(&crate::tools::preferred_powershell_exe(), &args)
         .map_err(|e| format!("写入剪贴板失败：{e}"))?;
     if !out.status.success() {
         return Err(format!(
@@ -996,5 +1036,40 @@ mod tests {
         let dir = std::env::temp_dir().to_string_lossy().to_string();
         let err = open_with_dialog(&dir).unwrap_err();
         assert!(err.contains("仅适用于文件"), "unexpected error: {err}");
+    }
+
+    /// FolderZipReplacer 只接受位置参数形式的 zip 路径（正斜杠先统一成反斜杠）。
+    #[test]
+    fn folder_zip_replacer_args_pass_selected_zip() {
+        assert_eq!(
+            folder_zip_replacer_args("C:/pkg/app.zip"),
+            vec![r"C:\pkg\app.zip".to_string()]
+        );
+        assert_eq!(
+            folder_zip_replacer_args(r"C:\pkg\app.zip"),
+            vec![r"C:\pkg\app.zip".to_string()]
+        );
+    }
+
+    /// 非 .zip / 不存在的路径在启动 FolderZipReplacer 前就被拦下。
+    #[test]
+    fn open_in_folder_zip_replacer_rejects_invalid_inputs() {
+        let settings = Settings::default();
+        let err = open_in_folder_zip_replacer(&settings, "").unwrap_err();
+        assert!(err.contains("没有选中"), "unexpected error: {err}");
+
+        let missing = std::env::temp_dir()
+            .join("valise-definitely-missing-pkg.zip")
+            .to_string_lossy()
+            .to_string();
+        let err = open_in_folder_zip_replacer(&settings, &missing).unwrap_err();
+        assert!(err.contains("压缩包不存在"), "unexpected error: {err}");
+
+        let txt = std::env::temp_dir().join("valise-fzr-not-a-zip.txt");
+        std::fs::write(&txt, b"x").unwrap();
+        let txt_s = txt.to_string_lossy().to_string();
+        let err = open_in_folder_zip_replacer(&settings, &txt_s).unwrap_err();
+        assert!(err.contains(".zip"), "unexpected error: {err}");
+        let _ = std::fs::remove_file(&txt);
     }
 }

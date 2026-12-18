@@ -75,6 +75,84 @@ test("单击结果行右侧展示文本 / 图片预览，可切换与关闭", as
   expect(app.texts().join("\n")).not.toContain("只读预览");
 });
 
+test("预览内独立查找：Ctrl+F 展开、命中计数、选项与 Esc 关闭，且与全局搜索互不影响", async () => {
+  const app = await boot();
+  await bindPreviewFixture(app);
+  // 用文件名模式搜出文本文件：全局搜索词是 "sample"，与查找词区分开。
+  await searchFiles(app, "sample", "sample.txt");
+  await app.press("id:result-sample.txt");
+  await app.waitUntil(() => app.shows("id:preview-content"), { timeout: 8000 });
+  expect(app.shows("id:preview-find-bar")).toBe(false);
+
+  // Ctrl+F 打开查找栏，输入框自动聚焦；全局搜索框不受影响。
+  await app.keyboard.press("ctrl+f");
+  await app.waitUntil(() => app.shows("id:preview-find-bar"), { timeout: 8000 });
+  expect(app.shows("id:preview-find-input")).toBe(true);
+  expect(app.value("id:search-input")).toBe("sample");
+
+  // 输入独立查找词：夹具 sample.txt 里 "预览" 出现 2 次。
+  await app.type("id:preview-find-input", "预览");
+  await app.waitUntil(() => app.texts().join("\n").includes("/2"), { timeout: 8000 });
+  expect(app.value("id:search-input")).toBe("sample");
+  expect(app.value("id:preview-find-input")).toBe("预览");
+
+  // 全局搜索词不变，结果列表没有被查找词重新触发。
+  expect(app.shows("id:result-sample.txt")).toBe(true);
+
+  // Esc 收起查找栏；再次 Ctrl+F 时查找词仍在。
+  await app.keyboard.press("escape");
+  await app.waitUntil(() => !app.shows("id:preview-find-bar"), { timeout: 8000 });
+  await app.keyboard.press("ctrl+f");
+  await app.waitUntil(() => app.shows("id:preview-find-bar"), { timeout: 8000 });
+  expect(app.value("id:preview-find-input")).toBe("预览");
+});
+
+test("预览查找的选项（大小写 / 全词 / 正则）与上一个/下一个导航入口齐全", async () => {
+  const app = await boot();
+  await bindPreviewFixture(app);
+  await searchFiles(app, "sample", "sample.txt");
+  await app.press("id:result-sample.txt");
+  await app.waitUntil(() => app.shows("id:preview-content"), { timeout: 8000 });
+  await app.press("id:preview-find-toggle");
+  await app.waitUntil(() => app.shows("id:preview-find-bar"), { timeout: 8000 });
+  expect(app.shows("id:preview-find-case")).toBe(true);
+  expect(app.shows("id:preview-find-word")).toBe(true);
+  expect(app.shows("id:preview-find-regex")).toBe(true);
+  expect(app.shows("id:preview-find-prev")).toBe(true);
+  expect(app.shows("id:preview-find-next")).toBe(true);
+
+  // 区分大小写：默认关闭，"HELLO" 能命中 "hello preview"；打开后变 0 命中。
+  await app.type("id:preview-find-input", "HELLO");
+  await app.waitUntil(() => app.texts().join("\n").includes("/1"), { timeout: 8000 });
+  await app.press("id:preview-find-case");
+  await app.waitUntil(() => app.texts().includes("无匹配"), { timeout: 8000 });
+  expect(app.shows("id:preview-find-count")).toBe(true);
+});
+
+test("切换预览文件会清空查找词并收起查找栏", async () => {
+  const app = await boot();
+  await bindPreviewFixture(app);
+  await searchFiles(app, "sample", "sample.txt");
+  await app.press("id:result-sample.txt");
+  await app.waitUntil(() => app.shows("id:preview-content"), { timeout: 8000 });
+  await app.keyboard.press("ctrl+f");
+  await app.waitUntil(() => app.shows("id:preview-find-bar"), { timeout: 8000 });
+  await app.type("id:preview-find-input", "预览");
+
+  // 换到图片：查找栏不再渲染（非文本预览）。
+  await app.press("id:result-sample.png");
+  await app.waitUntil(() => app.shows("id:preview-image"), { timeout: 8000 });
+  expect(app.shows("id:preview-find-bar")).toBe(false);
+
+  // 换回文本：查找栏保持关闭，查找词已清空。
+  await app.press("id:result-sample.txt");
+  await app.waitUntil(() => app.shows("id:preview-content"), { timeout: 8000 });
+  expect(app.shows("id:preview-find-bar")).toBe(false);
+  await app.keyboard.press("ctrl+f");
+  await app.waitUntil(() => app.shows("id:preview-find-bar"), { timeout: 8000 });
+  expect(app.value("id:preview-find-input")).toBe("");
+});
+
 test("Markdown 文件默认渲染预览，可切源码，模式跨文件与重启保留", async () => {
   const app = await boot();
   await bindPreviewFixture(app);
@@ -323,6 +401,32 @@ test("浏览态目录条目右键有压缩到 zip，文件条目右键菜单不�
   await app.rightClick("id:dir-entry-src");
   await app.waitUntil(() => app.texts().includes("压缩到 zip"), { timeout: 8000 });
   expect(app.texts()).toContain("压缩到 zip");
+});
+
+test("浏览态右键 .zip 文件显示「发送到 FolderZipReplacer」，其它文件不显示", async () => {
+  const app = await boot();
+  const zipDir = "C:\\Users\\92512\\Documents\\dev\\Valise\\test-fixtures-zip";
+  const zipFolder = "test-fixtures-zip";
+  await addPathViaMenu(app, "default", zipDir);
+  await app.waitUntil(() => !app.texts().includes("手动添加文件夹"), { timeout: 12000 });
+  await app.waitUntil(() => app.texts().some((t) => t.includes(zipFolder)), { timeout: 12000 });
+  await app.press(`id:folder-${zipFolder}`);
+  await app.waitUntil(() => app.shows("id:folder-clear-selection"), { timeout: 8000 });
+  await app.rightClick(`id:folder-${zipFolder}`);
+  await app.waitUntil(() => app.texts().includes("预览文件夹"), { timeout: 8000 });
+  await app.press("预览文件夹");
+  await app.waitUntil(() => app.shows("id:dir-entry-sample.zip"), { timeout: 8000 });
+
+  // .zip 文件条目右键：出现「发送到 FolderZipReplacer」入口。
+  await app.rightClick("id:dir-entry-sample.zip");
+  await app.waitUntil(() => app.texts().includes("发送到 FolderZipReplacer"), { timeout: 8000 });
+  expect(app.shows("id:menu-folder-zip-replacer")).toBe(true);
+  await app.keyboard.press("escape");
+
+  // 非 .zip 文件条目右键：不显示该入口。
+  await app.rightClick("id:dir-entry-note.txt");
+  await app.wait(400);
+  expect(app.texts()).not.toContain("发送到 FolderZipReplacer");
 });
 
 test("浏览态文件 / 目录条目右键都有重命名与删除到回收站入口", async () => {

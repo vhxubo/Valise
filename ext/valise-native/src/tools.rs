@@ -104,6 +104,33 @@ fn info(name: &str, tool: Option<Tool>, hint: String) -> ToolInfo {
 const FD_HINT: &str = "未找到 fd.exe。请任选一种方式安装：\n  winget install sharkdp.fd\n  scoop install fd\n或在「设置」里手动指定 fd.exe 的完整路径。";
 const RG_HINT: &str = "未找到 rg.exe。请任选一种方式安装：\n  winget install BurntSushi.ripgrep.MSVC\n  scoop install ripgrep\n或在「设置」里手动指定 rg.exe 的完整路径。";
 const WINC_HINT: &str = "未找到 winc.exe。请在「设置 → 打开程序」里手动指定 winc.exe 的完整路径（通常在 %LOCALAPPDATA%\\Programs\\winc\\winc.exe）。";
+const FOLDER_ZIP_REPLACER_HINT: &str = "未找到 FolderZipReplacer.exe。请在「设置 → 打开程序」里手动指定 FolderZipReplacer.exe 的完整路径。";
+
+/// 定位 FolderZipReplacer.exe：显式配置优先，再找 PATH，最后补上开发目录默认位置
+/// `%USERPROFILE%\Documents\dev\FolderZipReplacer\FolderZipReplacer.exe`。
+pub fn locate_folder_zip_replacer(configured: &str) -> Option<Tool> {
+    if let Some(t) = locate("FolderZipReplacer.exe", configured) {
+        return Some(t);
+    }
+    if let Ok(home) = std::env::var("USERPROFILE") {
+        let p = PathBuf::from(home)
+            .join("Documents")
+            .join("dev")
+            .join("FolderZipReplacer")
+            .join("FolderZipReplacer.exe");
+        if p.is_file() {
+            return Some(Tool {
+                path: p.to_string_lossy().to_string(),
+            });
+        }
+    }
+    None
+}
+
+/// 未找到 FolderZipReplacer.exe 时的提示。
+pub fn folder_zip_replacer_hint() -> &'static str {
+    FOLDER_ZIP_REPLACER_HINT
+}
 
 /// 定位 winc.exe：显式配置优先，再找 PATH / scoop / cargo / WindowsApps，
 /// 最后补上 winc 安装器默认的用户级位置 `%LOCALAPPDATA%\Programs\winc`。
@@ -268,6 +295,14 @@ fn powershell_exe() -> Option<String> {
     locate("powershell.exe", "").map(|t| t.path)
 }
 
+/// 返回可用的最新版 PowerShell，优先 PowerShell 7，缺失时回退 Windows PowerShell。
+pub fn preferred_powershell_exe() -> String {
+    find_pwsh7()
+        .map(|candidate| candidate.path)
+        .or_else(powershell_exe)
+        .unwrap_or_else(|| "powershell.exe".into())
+}
+
 const PS_ARGS: [&str; 3] = ["-NoLogo", "-ExecutionPolicy", "Bypass"];
 
 fn pwsh_launch(c: &PwshCandidate, note: String) -> ShellLaunch {
@@ -333,16 +368,19 @@ pub fn terminal_shell(settings: &Settings) -> ShellLaunch {
             s.note = "用户在设置里指定".into();
             s
         }
-        "powershell" => match powershell_launch() {
-            Some(mut s) => {
-                s.note = "用户在设置里指定 Windows PowerShell".into();
-                s
-            }
-            None => {
-                let mut s = auto_shell_from(None);
-                s.note = "未找到 Windows PowerShell，已按默认顺序回退".into();
-                s
-            }
+        "powershell" => match find_pwsh7() {
+            Some(p) => pwsh_launch(&p, "用户在设置里指定 PowerShell，优先使用最新版".into()),
+            None => match powershell_launch() {
+                Some(mut s) => {
+                    s.note = "未找到 PowerShell 7，已回退到 Windows PowerShell".into();
+                    s
+                }
+                None => {
+                    let mut s = cmd_launch();
+                    s.note = "未找到 PowerShell，已回退到命令提示符".into();
+                    s
+                }
+            },
         },
         "pwsh7" => match find_pwsh7() {
             Some(p) => pwsh_launch(&p, "用户在设置里指定 PowerShell 7".into()),
@@ -417,6 +455,7 @@ pub fn detect(settings: &Settings) -> ToolStatus {
     let fd = locate("fd.exe", &settings.fd_path);
     let rg = locate("rg.exe", &settings.rg_path);
     let winc = locate_winc(&settings.winc_path);
+    let folder_zip_replacer = locate_folder_zip_replacer(&settings.folder_zip_replacer_path);
     // 只探测一次 pwsh，展示与「当前选用」共用同一份结果，避免重复起进程。
     let pwsh = find_pwsh7();
     let shell = terminal_shell(settings);
@@ -424,6 +463,11 @@ pub fn detect(settings: &Settings) -> ToolStatus {
         fd: info("fd", fd, FD_HINT.to_string()),
         rg: info("rg", rg, RG_HINT.to_string()),
         winc: info("winc", winc, WINC_HINT.to_string()),
+        folder_zip_replacer: info(
+            "FolderZipReplacer",
+            folder_zip_replacer,
+            FOLDER_ZIP_REPLACER_HINT.to_string(),
+        ),
         pwsh7: pwsh7_info(pwsh.as_ref()),
         shell: launch_info(&shell),
         config_path: crate::config::config_path().to_string_lossy().to_string(),
@@ -499,6 +543,19 @@ mod tests {
         assert!(!launch.exe.is_empty());
         if find_pwsh7().is_none() {
             assert!(launch.note.contains("回退"), "note = {}", launch.note);
+        }
+    }
+
+    #[test]
+    fn powershell_mode_prefers_the_highest_installed_pwsh_version() {
+        let mut settings = Settings::default();
+        settings.terminal_shell = "powershell".into();
+        let launch = terminal_shell(&settings);
+        if let Some(latest) = find_pwsh7() {
+            assert_eq!(launch.exe, latest.path);
+            assert_eq!(launch.version, latest.version_text);
+        } else {
+            assert_eq!(launch.name, "Windows PowerShell");
         }
     }
 }

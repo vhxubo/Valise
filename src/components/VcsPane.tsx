@@ -73,6 +73,7 @@ import { GLYPH, IconButton } from "./IconButton";
 import {
   CopyMoreMenu,
   CustomMenusMenu,
+  FolderZipReplacerMenu,
   MenuSection,
   OpenWithMenu,
   useMenuLater,
@@ -284,6 +285,7 @@ function ChangeRow(props: { change: () => VcsChange; guides?: number }) {
         <Text class="text-(length:--z-12)">打开所在目录</Text>
       </MenuItem>
       <OpenWithMenu path={() => c().path} isDir={() => false} itemClass={ITEM} />
+      <FolderZipReplacerMenu path={() => c().path} itemClass={ITEM} />
       <MenuSection title="复制" />
       <MenuItem class={ITEM} onSelect={() => copyPath(c().path)}>
         <Text class="text-(length:--z-12)">复制路径</Text>

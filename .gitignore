@@ -10,6 +10,7 @@ test-fixtures-vcs/
 
 # 预览测试夹具
 test-fixtures-preview/
+test-fixtures-zip/
 test-fixtures-preview_*.zip
 
 # 本地打包构建产物

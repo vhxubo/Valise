@@ -99,6 +99,8 @@ pub struct Settings {
     pub rg_path: String,
     /// `winc.exe` 的显式路径，空则自动探测标准安装位置 / PATH。
     pub winc_path: String,
+    /// `FolderZipReplacer.exe` 的显式路径，空则自动探测 PATH / `%USERPROFILE%\Documents\dev\FolderZipReplacer`。
+    pub folder_zip_replacer_path: String,
     /// 双击 / 右键「打开」文件用谁：`winc` = 用 winc.exe，`default` = 系统关联程序。
     pub open_with: String,
     /// 用 winc 打开时是否每次都给一个全新窗口（`-n` 新进程 + 关掉 winc 的标签恢复）。
@@ -140,6 +142,7 @@ impl Default for Settings {
             fd_path: String::new(),
             rg_path: String::new(),
             winc_path: String::new(),
+            folder_zip_replacer_path: String::new(),
             open_with: "winc".into(),
             winc_fresh: true,
             exclude_dirs: vec![
@@ -401,6 +404,8 @@ pub struct ToolStatus {
     pub rg: ToolInfo,
     /// winc 的检测结果。
     pub winc: ToolInfo,
+    /// FolderZipReplacer 的检测结果（右键 .zip → 发送到 FolderZipReplacer）。
+    pub folder_zip_replacer: ToolInfo,
     /// 本地探测到的最新版 PowerShell 7（与当前配置无关，仅用于展示）。
     pub pwsh7: ShellInfo,
     /// 按当前配置最终选用的内置终端 shell。

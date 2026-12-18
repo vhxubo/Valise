@@ -463,6 +463,15 @@ impl Valise {
         .await
     }
 
+    /// 用 FolderZipReplacer 打开选中的 .zip：把压缩包传入它的「替换压缩包」区（待发送 zip）。
+    pub async fn open_in_folder_zip_replacer(path: String) -> Result<ActionOutcome, String> {
+        off(move || {
+            let cfg = config::load()?;
+            shell::open_in_folder_zip_replacer(&cfg.settings, &path)
+        })
+        .await
+    }
+
     /// 在独立的命令提示符窗口打开路径所在目录（文件取父目录）。
     pub async fn open_in_cmd(path: String) -> Result<ActionOutcome, String> {
         off(move || shell::open_in_cmd(&path)).await

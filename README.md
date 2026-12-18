@@ -4,6 +4,7 @@
 内置底部真实终端（Windows ConPTY）：从左侧文件夹的右键菜单或悬浮按钮打开，一个文件夹对应一个标签，支持完整交互输入、颜色与多标签复用。默认使用本机最新版的 PowerShell 7（`pwsh.exe`），找不到时依次退回 Windows PowerShell 与 cmd；可在「设置 → 终端」里固定某一种，或指定自定义可执行文件。
 文本模式（`rg`）支持批量替换：搜索后在结果工具条点「替换」展开替换栏，先预检统计命中文件与次数，确认后按字面量替换当前搜索范围内的所有匹配文件（保留 UTF-8 BOM 与换行风格，跳过非 UTF-8 文件并提示）。
 侧栏文件夹行、搜索结果行、目录浏览条目与变更行都支持**水平拖出**：按住并横向拖动即可把路径文本写入系统剪贴板（多选时整组路径每行一条），到资源管理器、终端或聊天窗口等外部程序里粘贴即可；竖向拖动仍是滚动 / 排序，单击、双击、右键不变。
+右侧文本预览支持**独立的文本查找**：`Ctrl+F` 或头部查找按钮展开查找栏，只作用于当前文件、与标题栏的全局搜索互不影响；支持区分大小写、全词、正则，回车 / `Shift+Enter` 在命中间跳转，`Esc` 收起。Markdown 渲染视图会在查找时自动切到源码。
 UI 用 `nsh`（Native Shell）的 TSX 组件体系渲染成 Win32 原生控件，搜索与配置由 Rust 后端提供。
 
 ## 搜索命令面板
@@ -91,6 +92,14 @@ Release 附件：
 - **自定义 Agent**：在「设置 → Agent」里可查看全局识别结果、重新检测，并新增任意自定义 Agent：`cli` 类型填写命令与参数模板（支持 `{paths}` `{prompt}` `{cwd}`），`app` 类型直接启动桌面应用（同样支持参数模板，不占用终端标签），`url` 类型填写 URL 模板（支持 `{blocks}` `{cwd}` `{paths}` `{path}`），同样会出现在右键子菜单。
 - 多选搜索结果或文件夹后右键可一次交给整组；不存在的路径会被拒绝并提示。
 
+## 发送到 FolderZipReplacer
+
+搜索结果行、目录浏览条目、右侧预览头部与变更行的右键菜单，对 `.zip` 文件额外提供「发送到 FolderZipReplacer」：
+
+- 把选中的压缩包直接传入 **FolderZipReplacer** 的「替换压缩包」区（待发送 zip），无需再手动拖入或选择；之后在 FolderZipReplacer 里选择本机目标文件夹或局域网远端文件夹即可执行替换。
+- FolderZipReplacer 已在运行时，新调用会把 zip 转交给已有窗口并置前，不会重复开窗或重复提权；首次启动仍由 FolderZipReplacer 自行请求管理员权限。
+- FolderZipReplacer 默认按 `PATH` 与 `%USERPROFILE%\Documents\dev\FolderZipReplacer\FolderZipReplacer.exe` 自动探测，也可在「设置 → 打开程序」里手动指定可执行文件路径。
+
 ## 开发
 
 ```sh
@@ -112,7 +121,7 @@ nsh build    # 打包 TSX 与 Rust 字节码
 ```sh
 nsh check                                                              # 类型检查（可选）
 nsh build --release                                                    # 打包 TSX 与 Rust 字节码（压缩 + 去调试信息）
-nsh package --target windows -o dist --app-version 0.1.0 --build 1     # 生成可分发产物
+nsh package --target windows -o dist --app-version 0.2.0 --build 2     # 生成可分发产物
 ```
 
 - `--app-version` / `--build` 需与 `nsh.json` 的 `version` / `build` 保持一致。

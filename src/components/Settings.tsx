@@ -120,6 +120,7 @@ export function SettingsPanel() {
   const fdPath = signal(s.fdPath);
   const rgPath = signal(s.rgPath);
   const wincPath = signal(s.wincPath);
+  const folderZipReplacerPath = signal(s.folderZipReplacerPath);
   const openWith = signal(s.openWith);
   const wincFresh = signal(s.wincFresh);
   const excludes = signal(s.excludeDirs.join("\n"));
@@ -147,6 +148,7 @@ export function SettingsPanel() {
       fdPath: fdPath().trim(),
       rgPath: rgPath().trim(),
       wincPath: wincPath().trim(),
+      folderZipReplacerPath: folderZipReplacerPath().trim(),
       openWith: openWith() === "default" ? "default" : "winc",
       wincFresh: wincFresh(),
       excludeDirs: lines(excludes()),
@@ -335,6 +337,29 @@ export function SettingsPanel() {
                 ) : null}
               </View>
 
+              <View class="gap-1.5 rounded-lg border border-border bg-muted/30 p-2">
+                <Text class="text-[11px] font-medium text-foreground">FolderZipReplacer（右键 .zip → 发送到 FolderZipReplacer）</Text>
+                <Text class="text-[10px] leading-relaxed text-muted-foreground">
+                  把选中的压缩包直接传入 FolderZipReplacer 的「替换压缩包」区（待发送 zip），再选择本机或局域网远端目标文件夹执行替换。
+                </Text>
+                <Field label="FolderZipReplacer.exe 路径" hint="留空自动探测 PATH / %USERPROFILE%\\Documents\\dev\\FolderZipReplacer">
+                  <Input
+                    class={INPUT}
+                    value={folderZipReplacerPath()}
+                    onChange={(e) => folderZipReplacerPath.set(e.value)}
+                    placeholder="C:\\...\\FolderZipReplacer.exe"
+                  />
+                </Field>
+                <StatusLine
+                  ok={!!tools()?.folderZipReplacer.available}
+                  text={
+                    tools()?.folderZipReplacer.available
+                      ? `✓ ${shortPath(tools()!.folderZipReplacer.path, 52)}`
+                      : "✗ 未找到 FolderZipReplacer.exe"
+                  }
+                />
+              </View>
+
               <Field label="跳过的目录" hint="每行一个，传给 fd -E 与 rg -g '!**/目录/**'">
                 <Input class={AREA} multiline value={excludes()} onChange={(e) => excludes.set(e.value)} />
               </Field>
@@ -392,7 +417,7 @@ export function SettingsPanel() {
                     : terminalShell() === "pwsh7"
                       ? "固定 PowerShell 7：本机找不到时会按 PowerShell 7 → Windows PowerShell → cmd 的顺序回退。"
                       : terminalShell() === "powershell"
-                        ? "固定 Windows PowerShell（5.1）：找不到时回退到 PowerShell 7 或 cmd。"
+                        ? "优先使用本机最新版 PowerShell 7，找不到时回退到 Windows PowerShell 与 cmd。"
                         : terminalShell() === "cmd"
                           ? "固定使用 cmd.exe，不启动 PowerShell。"
                           : "自己指定可执行文件的完整路径；路径无效时按默认顺序回退。"}

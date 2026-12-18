@@ -30,6 +30,7 @@ export const GLYPH = {
   scope: "◫",
   back: "←",
   up: "↑",
+  down: "↓",
   open: "↗",
   copy: "⧉",
   history: "◷",
